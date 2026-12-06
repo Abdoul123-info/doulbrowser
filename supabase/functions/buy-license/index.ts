@@ -19,6 +19,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2"
 import CryptoJS from "https://esm.sh/crypto-js@4.1.1"
 import { lireStatut } from "./statut.ts"
+import { numeroPourPaiement } from "./telephone.ts"
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") || ""
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || ""
@@ -168,7 +169,7 @@ serve(async (req) => {
         totalPrice: plan.price,
         article: [{ [`Licence DoulGet ${plan.label}`]: plan.price }],
         personal_Info: [{ orderId: order.id }],
-        numeroSend: phone,
+        numeroSend: numeroPourPaiement(phone),
         nomclient: name,
         return_url: `${STORE_URL}/merci.html?order=${order.id}`,
         webhook_url: `${SUPABASE_URL}/functions/v1/buy-license`
