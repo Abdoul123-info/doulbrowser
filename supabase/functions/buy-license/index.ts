@@ -18,6 +18,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2"
 import CryptoJS from "https://esm.sh/crypto-js@4.1.1"
+import { lireStatut } from "./statut.ts"
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") || ""
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || ""
@@ -79,14 +80,12 @@ async function verifyPayment(token: string): Promise<{ paid: boolean; failed: bo
   const res = await fetch(`https://pay.moneyfusion.net/paiementNotif/${encodeURIComponent(token)}`)
   const j = await res.json().catch(() => null)
   const d = (j && (j.data || j)) || {}
-  const st = String(d.statut ?? d.status ?? "").toLowerCase()
   // "Montant" est NET des frais MoneyFusion (paiement reel de 1500 → Montant 1455,
   // frais 45) : sans les additionner, l'anti-fraude rejetait tout paiement honnete.
   const net = Number(d.Montant ?? d.montant ?? d.amount ?? 0)
   const fees = Number(d.frais ?? 0)
   return {
-    paid: st === "paid",
-    failed: st === "failure" || st === "no paid" || st === "cancelled" || st === "echec",
+    ...lireStatut(d.statut ?? d.status),
     amount: net + fees
   }
 }
