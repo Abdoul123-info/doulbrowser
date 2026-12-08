@@ -38,10 +38,12 @@ import {
   fetchVideoInfo,
   downloadWithYtDlp,
   downloadWithMultiThreading,
-  handleDownloadEnd
+  handleDownloadEnd,
+  saveActiveDownloads
 } from './downloader'
 import { AppSettings, DownloadTracker } from './types'
 import { getMainLogFilePath, openMainLogFolder, readRecentMainLogLines } from './logger'
+import { registerBrowserIpc } from './browser'
 
 function sha256File(filePath: string): string {
   const hash = createHash('sha256')
@@ -50,9 +52,22 @@ function sha256File(filePath: string): string {
   return hash.digest('hex')
 }
 
+
+// [v2.6.0] Un téléchargement lancé hors file d'attente (reprise, « Enregistrer sous ») a réussi :
+// le marquer à 100 % avant handleDownloadEnd, sinon il est gardé comme « incomplet ».
+function markFinishedAndEnd(url: string, audioOnly: boolean): void {
+  const t = state.activeDownloads.get(getTrackerId(url, audioOnly))
+  if (t && (t.paused || t.cancelled)) return
+  if (t) t.lastProgress = 100
+  handleDownloadEnd(url, audioOnly)
+}
+
 export function registerIpcHandlers(win: BrowserWindow) {
   const mainWindow = win;
   ipcMain.on('ping', () => console.log('pong'))
+
+  // [v2.6.0] Navigateur DoulGet intégré (fenêtre + détection des vidéos)
+  registerBrowserIpc(mainWindow)
 
   // IPC Handler for custom downloads (from Quality Selector)
   ipcMain.on('start-download-custom', async (event, { url, formatId, filename, audioOnly }) => {
@@ -192,6 +207,9 @@ export function registerIpcHandlers(win: BrowserWindow) {
       processDownloadQueue()
 
       // Send the last known progress percentage when pausing
+      // [v2.6.0] Enregistrer tout de suite : sans ça, une pause n'était gardée qu'à la fermeture normale
+      // de l'appli, et un arrêt brutal du PC la faisait disparaître (fichier partiel orphelin).
+      saveActiveDownloads()
       safeSend(win, 'download-paused', {
         url,
         audioOnly,
@@ -201,22 +219,27 @@ export function registerIpcHandlers(win: BrowserWindow) {
     }
 
     // Cas 2 : téléchargement multi-threaded (fichiers directs)
-    if (tracker && tracker.httpRequests && tracker.httpRequests.length > 0) {
+    // [v2.6.0] Reconnu aussi par ses segments (ranges) : avant, seule la liste httpRequests servait,
+    // le moteur ne la remplissait jamais, et la Pause ne faisait rien sur un fichier direct.
+    if (tracker && !tracker.process && ((tracker.httpRequests && tracker.httpRequests.length > 0) || (tracker.ranges && tracker.ranges.length > 0))) {
       tracker.paused = true
       tracker.cancelled = false
       // Annuler toutes les requêtes HTTP
-      tracker.httpRequests.forEach((req) => {
+      for (const req of tracker.httpRequests || []) {
         try {
           req.destroy()
         } catch (error) {
           console.error('Error destroying HTTP request:', error)
         }
-      })
+      }
       tracker.httpRequests = []
 
       // Update count and process queue on pause
       processDownloadQueue()
 
+      // [v2.6.0] Enregistrer tout de suite : sans ça, une pause n'était gardée qu'à la fermeture normale
+      // de l'appli, et un arrêt brutal du PC la faisait disparaître (fichier partiel orphelin).
+      saveActiveDownloads()
       safeSend(win, 'download-paused', {
         url,
         progress: tracker.lastProgress !== undefined ? Math.round(tracker.lastProgress) : 0
@@ -268,6 +291,9 @@ export function registerIpcHandlers(win: BrowserWindow) {
       }
 
       // Send the last known progress percentage when pausing
+      // [v2.6.0] Enregistrer tout de suite : sans ça, une pause n'était gardée qu'à la fermeture normale
+      // de l'appli, et un arrêt brutal du PC la faisait disparaître (fichier partiel orphelin).
+      saveActiveDownloads()
       safeSend(win, 'download-paused', {
         url,
         audioOnly,
@@ -453,6 +479,9 @@ export function registerIpcHandlers(win: BrowserWindow) {
               false, // isRetry
               audioOnly // [v1.7.0] Correct format
             )
+            // [v2.6.0] Reprise finie : retirer le tracker (sinon il garde une place de
+            // téléchargement et reste dans la liste de reprise).
+            markFinishedAndEnd(url, audioOnly)
           } catch (error: any) {
             safeSend(win, 'download-error', {
               url,
@@ -510,6 +539,17 @@ export function registerIpcHandlers(win: BrowserWindow) {
     const cancelWin = BrowserWindow.fromWebContents(event.sender)
     console.log(`[IPC] download-cancel received: ${url}, audioOnly=${audioOnly}`)
     stopDownload(url, audioOnly, cancelWin || undefined)
+  })
+
+  // [v2.5.2] Lien expiré : ouvre la page d'origine pour que l'extension recapture un lien neuf.
+  // Seules les adresses http(s) sont acceptées.
+  ipcMain.on('open-source-page', (_event, pageUrl: string) => {
+    try {
+      const u = new URL(String(pageUrl))
+      if (u.protocol === 'http:' || u.protocol === 'https:') shell.openExternal(u.toString())
+    } catch {
+      /* adresse invalide : rien à ouvrir */
+    }
   })
 
   ipcMain.on('download-open-folder', async (_event, url: string, savePath?: string, filename?: string, audioOnly: boolean = false) => {
@@ -1334,6 +1374,7 @@ export function registerIpcHandlers(win: BrowserWindow) {
           }
           state.activeDownloads.set(trackerId, tracker)
           await downloadWithYtDlp(url, downloadPath, platform, win, undefined, undefined, false, audioOnly)
+          markFinishedAndEnd(url, audioOnly)
         } catch (error: any) {
           safeSend(win, 'download-error', {
             url,
@@ -1534,6 +1575,17 @@ export function registerIpcHandlers(win: BrowserWindow) {
 
 
 
+  // [v2.6.0] Certains sites (Vimeo…) renvoient des titres encore codés en HTML : « &amp; » au lieu de « & ».
+  const decodeEntities = (v: unknown): string => {
+    if (typeof v !== 'string') return ''
+    const named: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }
+    return v.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, code: string) => {
+      const c = code.toLowerCase()
+      if (c.startsWith('#x')) return String.fromCodePoint(parseInt(c.slice(2), 16) || 32)
+      if (c.startsWith('#')) return String.fromCodePoint(parseInt(c.slice(1), 10) || 32)
+      return named[c] ?? m
+    })
+  }
   ipcMain.handle('get-playlist-info', async (_event, url: string) => {
     const fetchInfo = (useFlat: boolean) => {
       return new Promise<any>(async (resolve, reject) => {
@@ -1570,22 +1622,22 @@ export function registerIpcHandlers(win: BrowserWindow) {
                   const entries = (data.entries || []).map((entry: any) => ({
                     id: entry.id,
                     url: entry.url || (entry.id ? `https://www.youtube.com/watch?v=${entry.id}` : url),
-                    title: entry.title || 'Sans titre',
+                    title: decodeEntities(entry.title) || 'Sans titre',
                     duration: entry.duration
                   }))
                   return resolve({
-                    title: data.title || 'Playlist',
+                    title: decodeEntities(data.title) || 'Playlist',
                     entries: entries
                   })
                 }
 
                 // If it's a single video
                 resolve({
-                  title: data.title || 'Vidéo',
+                  title: decodeEntities(data.title) || 'Vidéo',
                   entries: [{
                     id: data.id || 'video',
                     url: url,
-                    title: data.title || 'Vidéo seule',
+                    title: decodeEntities(data.title) || 'Vidéo seule',
                     duration: data.duration
                   }]
                 })
@@ -1616,7 +1668,7 @@ export function registerIpcHandlers(win: BrowserWindow) {
     }
   })
 
-  ipcMain.on('batch-add-to-queue', async (event, { items, playlistTitle, audioOnly, headers }: { items: any[], playlistTitle?: string, audioOnly: boolean, headers?: Record<string, string> }) => {
+  ipcMain.on('batch-add-to-queue', async (event, { items, playlistTitle, audioOnly, headers, maxHeight }: { items: any[], playlistTitle?: string, audioOnly: boolean, headers?: Record<string, string>, maxHeight?: number }) => {
     const win = BrowserWindow.fromWebContents(event.sender)
     if (!win) return
 
@@ -1634,7 +1686,9 @@ export function registerIpcHandlers(win: BrowserWindow) {
       if (!fs.existsSync(fullBatchPath)) {
         try { fs.mkdirSync(fullBatchPath, { recursive: true }) } catch (e) { }
       }
-      batchSavePath = join(baseDownloadPath, sanitizedTitle)
+      // [v2.6.0] Chemin complet <base>/Videos/<playlist> : addToDownloadQueue le reconnaît (il contient
+      // déjà /Videos/) et ne rajoute rien. Avant, il ajoutait Videos APRÈS le nom de la playlist.
+      batchSavePath = fullBatchPath
     }
 
     // Add each item to queue
@@ -1648,7 +1702,9 @@ export function registerIpcHandlers(win: BrowserWindow) {
         undefined,
         2,
         headers || {},
-        audioOnly
+        audioOnly,
+        // [v2.6.0] Qualité max choisie pour tout le groupe (ignorée en MP3)
+        !audioOnly && Number(maxHeight) > 0 ? Number(maxHeight) : undefined
       )
     })
 

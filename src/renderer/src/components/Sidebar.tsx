@@ -1,9 +1,14 @@
-import { Download, CheckCircle, Clock, Trash2, LayoutGrid, Settings, Info, Sparkles, Music, Minimize2, ListTodo, Star } from 'lucide-react';
+import { Download, Clock, Trash2, LayoutGrid, Settings, Info, Sparkles, Music, Minimize2, ListTodo, Star, Compass, FolderOpen, Loader2 } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import clsx from 'clsx';
 import { useTranslation } from '../utils/i18n';
 
+export type Section = 'explorer' | 'downloads';
+
 type SidebarProps = {
+    section: Section;
+    onOpenExplorer: () => void;
+    activeCount: number;
     activeFilter: string;
     onFilterChange: (filter: string) => void;
     onSettingsClick: () => void;
@@ -15,7 +20,7 @@ type SidebarProps = {
     onFeedbackClick: () => void; // [v1.6.1]
 };
 
-export function Sidebar({ activeFilter, onFilterChange, onSettingsClick, onAboutClick, onAdminClick, onConverterClick, onCompressorClick, onBatchClick, onFeedbackClick }: SidebarProps) {
+export function Sidebar({ section, onOpenExplorer, activeCount, activeFilter, onFilterChange, onSettingsClick, onAboutClick, onAdminClick, onConverterClick, onCompressorClick, onBatchClick, onFeedbackClick }: SidebarProps) {
     const { t } = useTranslation();
     const [logoClicks, setLogoClicks] = useState(0);
     const [version, setVersion] = useState('...');
@@ -85,13 +90,20 @@ export function Sidebar({ activeFilter, onFilterChange, onSettingsClick, onAbout
         setTimeout(() => setLogoClicks(0), 2000);
     };
 
-    const menuItems = [
+    // [v2.6.0] Trois entrées principales comme DoulGet mobile : Explorer, Téléchargements, Fichiers.
+    // Les filtres de la liste deviennent des sous-entrées de « Téléchargements ».
+    const subItems = [
         { id: 'all', label: t.sidebar.allDownloads, icon: LayoutGrid },
-        { id: 'downloading', label: t.sidebar.downloading, icon: Download },
-        { id: 'finished', label: t.sidebar.finished, icon: CheckCircle },
+        { id: 'downloading', label: t.sidebar.downloading, icon: Loader2 },
         { id: 'queued', label: t.sidebar.queued, icon: Clock },
         { id: 'trash', label: t.sidebar.trash, icon: Trash2 },
     ];
+    const inDownloads = section === 'downloads' && activeFilter !== 'finished';
+    const inFiles = section === 'downloads' && activeFilter === 'finished';
+    const mainBtn = (on: boolean) => clsx(
+        "w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all text-sm font-semibold",
+        on ? "bg-blue-600 text-white shadow-lg shadow-blue-900/20" : "text-muted-foreground hover:bg-white/5 hover:text-foreground"
+    );
 
     return (
         <div className="w-64 bg-secondary/30 h-screen flex flex-col border-r border-border backdrop-blur-md">
@@ -112,21 +124,44 @@ export function Sidebar({ activeFilter, onFilterChange, onSettingsClick, onAbout
                 {/* Primary Navigation Group */}
                 <div className="space-y-1">
                     <p className="px-4 text-[10px] font-bold text-muted-foreground/50 uppercase tracking-widest mb-2">{t.sidebarExtra.navGroup}</p>
-                    {menuItems.map((item) => (
-                        <button
-                            key={item.id}
-                            onClick={() => onFilterChange(item.id)}
-                            className={clsx(
-                                "w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all text-sm font-medium",
-                                activeFilter === item.id
-                                    ? "bg-blue-600 text-white shadow-lg shadow-blue-900/20"
-                                    : "text-muted-foreground hover:bg-white/5 hover:text-foreground"
-                            )}
-                        >
-                            <item.icon className={clsx("w-4 h-4", activeFilter === item.id ? "text-white" : "text-blue-400/70")} />
-                            {item.label}
-                        </button>
-                    ))}
+
+                    <button onClick={onOpenExplorer} className={mainBtn(section === 'explorer')}>
+                        <Compass className={clsx("w-4 h-4", section === 'explorer' ? "text-white" : "text-blue-400/70")} />
+                        {t.sidebarExtra.explorer}
+                    </button>
+
+                    <button onClick={() => onFilterChange(inDownloads ? activeFilter : 'all')} className={mainBtn(inDownloads)}>
+                        <Download className={clsx("w-4 h-4", inDownloads ? "text-white" : "text-blue-400/70")} />
+                        <span className="flex-1 text-left">{t.sidebarExtra.downloads}</span>
+                        {activeCount > 0 && (
+                            <span className={clsx(
+                                "min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-bold flex items-center justify-center",
+                                inDownloads ? "bg-white text-blue-700" : "bg-blue-600 text-white"
+                            )}>{activeCount}</span>
+                        )}
+                    </button>
+                    {inDownloads && (
+                        <div className="ml-6 pl-3 border-l border-white/10 space-y-0.5 py-1">
+                            {subItems.map((item) => (
+                                <button
+                                    key={item.id}
+                                    onClick={() => onFilterChange(item.id)}
+                                    className={clsx(
+                                        "w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg transition-all text-xs font-medium",
+                                        activeFilter === item.id ? "bg-white/10 text-foreground" : "text-muted-foreground hover:bg-white/5 hover:text-foreground"
+                                    )}
+                                >
+                                    <item.icon className="w-3.5 h-3.5 text-blue-400/70" />
+                                    {item.label}
+                                </button>
+                            ))}
+                        </div>
+                    )}
+
+                    <button onClick={() => onFilterChange('finished')} className={mainBtn(inFiles)}>
+                        <FolderOpen className={clsx("w-4 h-4", inFiles ? "text-white" : "text-blue-400/70")} />
+                        {t.sidebarExtra.files}
+                    </button>
                 </div>
 
                 {/* Tools Group */}

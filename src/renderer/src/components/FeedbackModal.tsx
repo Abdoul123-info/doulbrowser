@@ -54,7 +54,7 @@ export function FeedbackModal({ isOpen, onClose }: FeedbackModalProps) {
 
     return (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center">
-            <div className="bg-[#0f1729] border border-white/10 rounded-2xl shadow-2xl w-full max-w-md mx-4 overflow-hidden">
+            <div className="bg-[#0f1729] border border-white/10 rounded-2xl shadow-2xl w-full max-w-md mx-4 max-h-[90vh] overflow-y-auto custom-scrollbar">
                 {/* Header */}
                 <div className="relative bg-gradient-to-r from-blue-900/40 to-purple-900/40 p-6 border-b border-white/5">
                     <div className="flex items-center gap-3">

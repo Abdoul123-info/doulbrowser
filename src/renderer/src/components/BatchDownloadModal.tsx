@@ -11,7 +11,12 @@ type BatchDownloadModalProps = {
         items: any[];
         headers: any;
     } | null;
+    /** [v2.6.0] Adresse de playlist venue de l'Explorer : la liste est lue dès l'ouverture. */
+    initialUrl?: string | null;
 };
+
+// [v2.6.0] Qualité maximale appliquée à toutes les vidéos cochées (0 = meilleure disponible).
+const QUALITIES = [0, 1080, 720, 480, 360];
 
 type PlaylistEntry = {
     id: string;
@@ -21,14 +26,17 @@ type PlaylistEntry = {
     selected: boolean;
 };
 
-export function BatchDownloadModal({ isOpen, onClose, externalData }: BatchDownloadModalProps) {
+export function BatchDownloadModal({ isOpen, onClose, externalData, initialUrl }: BatchDownloadModalProps) {
     const [urlInput, setUrlInput] = useState('');
     const [status, setStatus] = useState<'idle' | 'fetching' | 'listing' | 'adding' | 'success' | 'error'>('idle');
     const [playlistTitle, setPlaylistTitle] = useState('');
     const [entries, setEntries] = useState<PlaylistEntry[]>([]);
     const [audioOnly, setAudioOnly] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    const { t } = useTranslation();
+    const [maxHeight, setMaxHeight] = useState(0);
+    const { t, lang } = useTranslation();
+    const qualityLabel = lang === 'en' ? 'Quality' : 'Qualité';
+    const bestLabel = lang === 'en' ? 'Best' : 'Meilleure';
 
     useEffect(() => {
         if (!isOpen) {
@@ -44,16 +52,25 @@ export function BatchDownloadModal({ isOpen, onClose, externalData }: BatchDownl
         }
     }, [isOpen, externalData]);
 
+    // Ouverture depuis l'Explorer : adresse remplie et liste lue tout de suite.
+    useEffect(() => {
+        if (isOpen && initialUrl && !externalData) {
+            setUrlInput(initialUrl);
+            void handleFetchPlaylist(initialUrl);
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isOpen, initialUrl]);
+
     // Simplified version - no state reporting for batch to avoid background issues
 
-    const handleFetchPlaylist = async () => {
-        if (!urlInput.trim()) return;
+    const handleFetchPlaylist = async (address: string = urlInput) => {
+        if (!address.trim()) return;
 
         setStatus('fetching');
         setError(null);
 
         try {
-            const data = await window.api.getPlaylistInfo(urlInput.trim());
+            const data = await window.api.getPlaylistInfo(address.trim());
             setPlaylistTitle(data.title);
             setEntries(data.entries.map(e => ({ ...e, selected: true })));
             setStatus('listing');
@@ -82,7 +99,8 @@ export function BatchDownloadModal({ isOpen, onClose, externalData }: BatchDownl
             items: selectedItems,
             playlistTitle: playlistTitle,
             audioOnly: audioOnly,
-            headers: externalData?.headers || {} // [v1.5.1] Pass headers for Lok-lok/HLS
+            headers: externalData?.headers || {}, // [v1.5.1] Pass headers for Lok-lok/HLS
+            maxHeight: audioOnly ? undefined : maxHeight || undefined
         });
 
         setTimeout(() => {
@@ -148,7 +166,7 @@ export function BatchDownloadModal({ isOpen, onClose, externalData }: BatchDownl
                             )}
 
                             <button
-                                onClick={handleFetchPlaylist}
+                                onClick={() => handleFetchPlaylist()}
                                 disabled={!urlInput.trim() || status === 'fetching'}
                                 className="w-full py-4 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl font-bold flex items-center justify-center gap-2 shadow-lg shadow-blue-600/20 transition-all active:scale-[0.98]"
                             >
@@ -216,6 +234,24 @@ export function BatchDownloadModal({ isOpen, onClose, externalData }: BatchDownl
                                     ))}
                                 </div>
                             </div>
+
+                            {!audioOnly && (
+                                <div className="shrink-0 flex items-center gap-2 flex-wrap">
+                                    <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mr-1">{qualityLabel}</span>
+                                    {QUALITIES.map((h) => (
+                                        <button
+                                            key={h}
+                                            onClick={() => setMaxHeight(h)}
+                                            className={clsx(
+                                                'px-3 py-1.5 rounded-lg text-xs font-bold transition-colors',
+                                                maxHeight === h ? 'bg-blue-600 text-white' : 'bg-white/5 text-muted-foreground hover:text-white hover:bg-white/10'
+                                            )}
+                                        >
+                                            {h ? `${h}p` : bestLabel}
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
 
                             <div className="shrink-0 flex items-center gap-4 pt-4 border-t border-white/5">
                                 <div className="flex bg-white/5 p-1 rounded-xl">

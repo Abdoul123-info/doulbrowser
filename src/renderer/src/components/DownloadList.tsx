@@ -1,4 +1,4 @@
-import { Play, Pause, X, File, FolderOpen, Terminal, ChevronDown, ChevronRight, RotateCcw, AlertTriangle, Trash2 } from 'lucide-react';
+import { Play, Pause, X, File, FolderOpen, Terminal, ChevronDown, ChevronRight, RotateCcw, AlertTriangle, Trash2, ExternalLink } from 'lucide-react';
 import clsx from 'clsx';
 import { useState, useEffect, useCallback } from 'react';
 import { AddDownloadModal } from './AddDownloadModal';
@@ -23,13 +23,19 @@ export interface DownloadItem {
     segments?: number[];
     isExpanded?: boolean;
     audioOnly?: boolean; // [v1.7.0] Track format for granular IPC calls
+    sourcePage?: string; // [v2.5.2] Page d'origine, proposée quand le lien a expiré
 }
 
 type DownloadListProps = {
     filter: string;
+    onActiveCountChange?: (n: number) => void; // [v2.6.0] pastille du menu « Téléchargements »
 };
 
 const STORAGE_KEY = 'download-manager-downloads';
+// [v2.6.0] Historique des terminés (onglet « Fichiers »), rangé À PART de la liste active : il est
+// toujours relu avec l'état « finished », donc jamais repris ni relancé (voir le correctif v2.3.7).
+const FINISHED_KEY = 'download-manager-finished';
+const MAX_FINISHED = 200;
 
 function formatBytes(bytes: number, decimals = 2): string {
     if (!+bytes) return '0 Bytes';
@@ -60,18 +66,44 @@ function loadDownloadsFromStorage(): DownloadItem[] {
                 return item.createdAt > thirtyDaysAgo;
             });
 
-            return filtered.map((item: DownloadItem) => {
+            const active = filtered.map((item: DownloadItem) => {
                 // Mark active downloads as interrupted/paused on startup until backend resumes them
                 if (['downloading', 'queued'].includes(item.status)) {
                     return { ...item, status: 'paused', statusMessage: 'Waiting for resume...' };
                 }
                 return item;
             });
+            return [...active, ...loadFinishedHistory(active)];
         }
+        return loadFinishedHistory([]);
     } catch (error) {
         console.error('Error loading downloads from storage:', error);
     }
     return [];
+}
+
+function loadFinishedHistory(active: DownloadItem[]): DownloadItem[] {
+    try {
+        const raw = localStorage.getItem(FINISHED_KEY);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return [];
+        const ids = new Set(active.map(i => i.id));
+        return parsed
+            .filter((item: DownloadItem) => item && item.id && item.url && !ids.has(item.id))
+            .map((item: DownloadItem) => ({
+                ...item,
+                status: 'finished' as const,
+                progress: 100,
+                speed: '-',
+                timeLeft: '',
+                statusMessage: '',
+                isExpanded: false
+            }));
+    } catch (error) {
+        console.error('Error loading finished history:', error);
+        return [];
+    }
 }
 
 function saveDownloadsToStorage(downloads: DownloadItem[]): void {
@@ -81,6 +113,13 @@ function saveDownloadsToStorage(downloads: DownloadItem[]): void {
         // On garde uniquement paused, error, interrupted, queued et cancelled.
         const toSave = downloads.filter(item => item.status !== 'finished');
         localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
+        // Les terminés vont dans l'historique à part (les plus récents d'abord, 200 au plus).
+        const finished = downloads
+            .filter(item => item.status === 'finished')
+            .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+            .slice(0, MAX_FINISHED)
+            .map(({ segments, ...rest }: any) => rest);
+        localStorage.setItem(FINISHED_KEY, JSON.stringify(finished));
     } catch (error) {
         console.error('Error saving downloads to storage:', error);
     }
@@ -125,7 +164,7 @@ function ConfirmDialog({ state, onClose }: { state: ConfirmDialogState, onClose:
 }
 // ─────────────────────────────────────────────────────────────────────
 
-export function DownloadList({ filter }: DownloadListProps) {
+export function DownloadList({ filter, onActiveCountChange }: DownloadListProps) {
     const { t } = useTranslation();
     const [downloads, setDownloads] = useState<DownloadItem[]>(() => loadDownloadsFromStorage());
     const [isModalOpen, setIsModalOpen] = useState(false);
@@ -153,7 +192,7 @@ export function DownloadList({ filter }: DownloadListProps) {
     useEffect(() => {
         const handleProgress = (_event: any, data: any) => {
             setDownloads(prev => prev.map(item => {
-                if (item.url === data.url && !!item.audioOnly === !!data.audioOnly) {
+                if (item.status !== 'finished' && item.status !== 'cancelled' && item.url === data.url && !!item.audioOnly === !!data.audioOnly) {
                     const newProgress = (item.status === 'paused') ? item.progress : Math.round(data.progress || 0);
                     // Handle pre-formatted size strings from backend (yt-dlp) or byte numbers
                     let displaySize = item.size;
@@ -186,7 +225,7 @@ export function DownloadList({ filter }: DownloadListProps) {
 
         const handleComplete = (_event: any, data: any) => {
             setDownloads(prev => prev.map(item => {
-                if (item.url === data.url && !!item.audioOnly === !!data.audioOnly) {
+                if (item.status !== 'finished' && item.status !== 'cancelled' && item.url === data.url && !!item.audioOnly === !!data.audioOnly) {
                     const isSuccess = data.state === 'finished' || !data.state;
                     return {
                         ...item,
@@ -208,9 +247,14 @@ export function DownloadList({ filter }: DownloadListProps) {
             }));
         };
 
+        // [v2.6.0] Les gestionnaires ci-dessous ne touchent jamais une ligne déjà terminée : avant, une
+        // pause, une progression tardive ou une relance de la même adresse la faisait repasser
+        // « en pause » (bouton Reprendre) ou « annulée ».
+        // Même règle pour une ligne annulée (corbeille) : yt-dlp envoie encore des progressions juste
+        // après l'annulation, qui la remettaient « en cours ». Elle ne revient que par Restaurer.
         const handlePaused = (_event: any, data: any) => {
             setDownloads(prev => prev.map(item => {
-                if (item.url === data.url && !!item.audioOnly === !!data.audioOnly) {
+                if (item.status !== 'finished' && item.status !== 'cancelled' && item.url === data.url && !!item.audioOnly === !!data.audioOnly) {
                     return {
                         ...item,
                         status: 'paused' as const,
@@ -224,7 +268,7 @@ export function DownloadList({ filter }: DownloadListProps) {
 
         const handleResumed = (_event: any, data: any) => {
             setDownloads(prev => prev.map(item => {
-                if (item.url === data.url && !!item.audioOnly === !!data.audioOnly) {
+                if (item.status !== 'finished' && item.status !== 'cancelled' && item.url === data.url && !!item.audioOnly === !!data.audioOnly) {
                     // Conserver le pourcentage actuel lors de la reprise
                     return {
                         ...item,
@@ -239,7 +283,7 @@ export function DownloadList({ filter }: DownloadListProps) {
 
         const handleCancelled = (_event: any, data: any) => {
             setDownloads(prev => prev.map(item => {
-                if (item.url === data.url && !!item.audioOnly === !!data.audioOnly) {
+                if (item.status !== 'finished' && item.status !== 'cancelled' && item.url === data.url && !!item.audioOnly === !!data.audioOnly) {
                     return { ...item, status: 'cancelled' as const };
                 }
                 return item;
@@ -250,10 +294,11 @@ export function DownloadList({ filter }: DownloadListProps) {
             setDownloads(prev => prev.map(item => {
                 const urlMatch = item.url === data.url || (data.originalUrl && item.url === data.originalUrl);
                 const formatMatch = !!item.audioOnly === !!data.audioOnly;
-                if (urlMatch && formatMatch) {
+                if (urlMatch && formatMatch && item.status !== 'finished' && item.status !== 'cancelled') {
                     return {
                         ...item,
                         status: 'error' as const,
+                        sourcePage: data.sourcePage || item.sourcePage,
                         name: item.name + ' (Error: ' + (data.error || 'Unknown error') + ')'
                     };
                 }
@@ -266,7 +311,11 @@ export function DownloadList({ filter }: DownloadListProps) {
                 // [FIX v2.3.7] Vérifier aussi les 'finished' pour éviter doublons au redémarrage
                 // Le backend restaure les downloads et envoie 'download-started' même pour des
                 // URLs déjà finies côté frontend (localStorage ne les garde plus, mais en mémoire).
-                if (prev.find(item => item.url === data.url && !!item.audioOnly === !!data.audioOnly && ['queued', 'downloading', 'paused', 'finished'].includes(item.status))) {
+                // [v2.6.0] Une ligne terminée ne bloque qu'un événement de restauration (progression > 0) :
+                // une nouvelle demande de la même adresse ouvre sa propre ligne, au lieu de reprendre
+                // la ligne finie (qui quittait l'historique et pouvait finir avec Reprendre).
+                const isFreshStart = !data.progress;
+                if (prev.find(item => item.url === data.url && !!item.audioOnly === !!data.audioOnly && (['queued', 'downloading', 'paused'].includes(item.status) || (item.status === 'finished' && !isFreshStart)))) {
                     console.log('[DEBUG] Download already exists in UI (incl. finished):', data.url, 'AudioOnly:', data.audioOnly);
                     return prev;
                 }
@@ -301,6 +350,9 @@ export function DownloadList({ filter }: DownloadListProps) {
             window.api.removeDownloadListeners();
         };
     }, []);
+
+    const activeCount = downloads.filter(d => d.status === 'downloading' || d.status === 'queued').length;
+    useEffect(() => { onActiveCountChange?.(activeCount); }, [activeCount, onActiveCountChange]);
 
     const filteredDownloads = downloads.filter(item => {
         if (filter === 'all') return item.status !== 'cancelled';
@@ -400,7 +452,7 @@ export function DownloadList({ filter }: DownloadListProps) {
                 window.api.cancelDownload(url, audioOnly);
                 // Mise à jour immédiate de l'UI sans attendre l'event backend
                 setDownloads(prev => prev.map(item =>
-                    (item.url === url && !!item.audioOnly === !!audioOnly)
+                    (item.status !== 'finished' && item.url === url && !!item.audioOnly === !!audioOnly)
                         ? { ...item, status: 'cancelled' as const, speed: '-', timeLeft: '' }
                         : item
                 ));
@@ -418,8 +470,12 @@ export function DownloadList({ filter }: DownloadListProps) {
         if (!itemToDelete) return;
 
         const doDelete = () => {
-            // [FIX] Si le téléchargement est actif, l'arrêter côté backend AVANT de supprimer
-            if (['downloading', 'queued', 'paused'].includes(itemToDelete.status) && itemToDelete.url) {
+            // [FIX] Prévenir le backend AVANT de supprimer, quel que soit l'état (sauf terminé).
+            // [v2.5.1] Y compris 'error' / 'interrupted' : le backend garde ces téléchargements
+            // dans active-downloads.json et les restaure à CHAQUE démarrage — supprimés ici
+            // sans le prévenir, ils revenaient dans la liste (journal : mêmes 3 éléments
+            // restaurés à chaque lancement depuis leur suppression du 2026-10-17).
+            if (itemToDelete.status !== 'finished' && itemToDelete.url) {
                 window.api.cancelDownload(itemToDelete.url, !!itemToDelete.audioOnly);
             }
 
@@ -524,7 +580,8 @@ export function DownloadList({ filter }: DownloadListProps) {
                         if (idsToDelete.has(item.id)) {
                             // [FIX] Cancel active downloads before deleting
                             if (item.status !== 'cancelled') {
-                                if (['downloading', 'queued', 'paused'].includes(item.status) && item.url) {
+                                // [v2.5.1] Tout état non terminé, 'error' compris (voir handleDelete)
+                                if (item.status !== 'finished' && item.url) {
                                     window.api.cancelDownload(item.url, !!item.audioOnly);
                                 }
                                 return { ...item, status: 'cancelled' as const, speed: '-', timeLeft: '' };
@@ -612,12 +669,15 @@ export function DownloadList({ filter }: DownloadListProps) {
                 </div>
             </div>
 
-            <div className="flex-1 overflow-auto p-6">
-                <div className="bg-card rounded-lg border border-border overflow-hidden">
+            {/* [v2.6.0] Liste adaptative : sur un écran étroit (portable 1366 px, ou affichage Windows à
+                125-150 %), la colonne Actions était coupée et la carte ne défilait pas. Actions reste
+                maintenant collée à droite, et les colonnes secondaires passent sous le nom ou la barre. */}
+            <div className="flex-1 overflow-auto p-3 lg:p-6">
+                <div className="bg-card rounded-lg border border-border overflow-x-auto">
                     <table className="w-full text-left text-sm">
                         <thead className="bg-secondary/50 text-muted-foreground">
                             <tr>
-                                <th className="px-4 py-3 w-[40px]">
+                                <th className="px-3 py-3 w-[40px]">
                                     <input
                                         type="checkbox"
                                         className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
@@ -625,18 +685,18 @@ export function DownloadList({ filter }: DownloadListProps) {
                                         onChange={toggleSelectAll}
                                     />
                                 </th>
-                                <th className="px-6 py-3 font-medium min-w-[300px] w-auto">{t.downloadList.fileName}</th>
-                                <th className="px-6 py-3 font-medium w-32">{t.downloadList.size}</th>
-                                <th className="px-6 py-3 font-medium w-60">{t.downloadList.progress}</th>
-                                <th className="px-6 py-3 font-medium w-32">{t.downloadList.speed}</th>
-                                <th className="px-6 py-3 font-medium w-32">{t.downloadList.status}</th>
-                                <th className="px-6 py-3 font-medium text-right w-32">{t.downloadList.actions}</th>
+                                <th className="px-3 lg:px-4 py-3 font-medium w-full">{t.downloadList.fileName}</th>
+                                <th className="hidden lg:table-cell px-4 py-3 font-medium w-24 whitespace-nowrap">{t.downloadList.size}</th>
+                                <th className="px-3 lg:px-4 py-3 font-medium w-40 xl:w-52">{t.downloadList.progress}</th>
+                                <th className="hidden xl:table-cell px-4 py-3 font-medium w-28 whitespace-nowrap">{t.downloadList.speed}</th>
+                                <th className="hidden lg:table-cell px-4 py-3 font-medium w-28">{t.downloadList.status}</th>
+                                <th className="sticky right-0 z-10 bg-card px-3 lg:px-4 py-3 font-medium text-right whitespace-nowrap shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.4)]">{t.downloadList.actions}</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-border">
                             {filteredDownloads.map((item) => (
                                 <tr key={item.id} className={clsx("hover:bg-secondary/20 transition-colors group", selectedIds.has(item.id) && "bg-secondary/10")}>
-                                    <td className="px-4 py-4">
+                                    <td className="px-3 py-4">
                                         <input
                                             type="checkbox"
                                             className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
@@ -644,16 +704,24 @@ export function DownloadList({ filter }: DownloadListProps) {
                                             onChange={() => toggleSelection(item.id)}
                                         />
                                     </td>
-                                    <td className="px-6 py-4 font-medium flex items-center gap-3 min-w-[200px]">
-                                        <div className="w-8 h-8 rounded bg-secondary flex items-center justify-center text-muted-foreground shrink-0">
-                                            <File className="w-4 h-4" />
-                                        </div>
-                                        <div className="truncate max-w-[400px]" title={item.name}>
-                                            {item.name}
+                                    <td className="px-3 lg:px-4 py-4 font-medium max-w-0">
+                                        <div className="flex items-center gap-3 min-w-0">
+                                            <div className="hidden sm:flex w-8 h-8 rounded bg-secondary items-center justify-center text-muted-foreground shrink-0">
+                                                <File className="w-4 h-4" />
+                                            </div>
+                                            <div className="min-w-0 flex-1">
+                                                <div className="truncate" title={item.name}>
+                                                    {item.name}
+                                                </div>
+                                                {/* Écran étroit : taille et état sous le nom */}
+                                                <div className="lg:hidden text-[11px] font-normal text-muted-foreground truncate tabular-nums">
+                                                    {item.size} · {t.status[item.status as keyof typeof t.status] || item.status}
+                                                </div>
+                                            </div>
                                         </div>
                                     </td>
-                                    <td className="px-6 py-4 text-muted-foreground w-28 tabular-nums">{item.size}</td>
-                                    <td className="px-6 py-4 w-48">
+                                    <td className="hidden lg:table-cell px-4 py-4 text-muted-foreground whitespace-nowrap tabular-nums">{item.size}</td>
+                                    <td className="px-3 lg:px-4 py-4">
                                         <div className="flex flex-col gap-1">
                                             <div className="flex justify-between items-center text-xs text-muted-foreground">
                                                 <div className="flex items-center gap-1">
@@ -668,7 +736,11 @@ export function DownloadList({ filter }: DownloadListProps) {
                                                         </button>
                                                     )}
                                                 </div>
-                                                <span>{item.timeLeft || '--'}</span>
+                                                <span className="whitespace-nowrap">
+                                                    {/* Sous 1280 px, la vitesse passe ici (sa colonne est cachée) */}
+                                                    <span className="xl:hidden tabular-nums">{item.speed && item.speed !== '-' ? `${item.speed} · ` : ''}</span>
+                                                    {item.timeLeft || '--'}
+                                                </span>
                                             </div>
                                             <div className="h-2 w-full bg-secondary rounded-full overflow-hidden relative">
                                                 <div
@@ -709,9 +781,9 @@ export function DownloadList({ filter }: DownloadListProps) {
                                             )}
                                         </div>
                                     </td>
-                                    <td className="px-6 py-4 text-muted-foreground w-28 tabular-nums">{item.speed}</td>
-                                    <td className="px-6 py-4 w-28">
-                                        <span className={clsx("px-2.5 py-0.5 rounded-full text-xs font-medium capitalize",
+                                    <td className="hidden xl:table-cell px-4 py-4 text-muted-foreground whitespace-nowrap tabular-nums">{item.speed}</td>
+                                    <td className="hidden lg:table-cell px-4 py-4">
+                                        <span className={clsx("px-2.5 py-0.5 rounded-full text-xs font-medium capitalize whitespace-nowrap",
                                             item.status === 'finished' ? "bg-green-500/10 text-green-500" :
                                                 item.status === 'downloading' ? "bg-blue-500/10 text-blue-500" :
                                                     item.status === 'paused' ? "bg-yellow-500/10 text-yellow-500" :
@@ -722,8 +794,8 @@ export function DownloadList({ filter }: DownloadListProps) {
                                             {t.status[item.status as keyof typeof t.status] || item.status}
                                         </span>
                                     </td>
-                                    <td className="px-6 py-4 text-right w-28">
-                                        <div className="flex items-center justify-end gap-2 text-muted-foreground">
+                                    <td className="sticky right-0 z-10 bg-card px-3 lg:px-4 py-4 text-right shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.4)]">
+                                        <div className="flex items-center justify-end gap-1 lg:gap-2 text-muted-foreground">
                                             {(item.status === 'downloading' || item.status === 'queued') && item.canResume !== false && (
                                                 <button
                                                     onClick={() => item.url && handlePause(item.url, !!item.audioOnly)}
@@ -786,6 +858,15 @@ export function DownloadList({ filter }: DownloadListProps) {
                                                     title="Delete"
                                                 >
                                                     <X className="w-4 h-4" />
+                                                </button>
+                                            )}
+                                            {item.status === 'error' && item.sourcePage && (
+                                                <button
+                                                    onClick={() => item.sourcePage && window.api.openSourcePage(item.sourcePage)}
+                                                    className="p-1.5 hover:bg-blue-500/10 rounded-md text-muted-foreground hover:text-blue-500 transition-colors"
+                                                    title={t.downloadList.openSourcePage}
+                                                >
+                                                    <ExternalLink className="w-4 h-4" />
                                                 </button>
                                             )}
                                             {item.strategy === 'yt-dlp' && item.url && (

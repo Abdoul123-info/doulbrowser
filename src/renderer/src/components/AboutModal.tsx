@@ -1,4 +1,4 @@
-import { X, Award, Code2, Download, Users, Monitor, RefreshCw } from 'lucide-react';
+import { X, Award, Code2, Download, Users, Globe } from 'lucide-react';
 import { useTranslation } from '../utils/i18n';
 import { useState, useEffect } from 'react';
 
@@ -8,40 +8,13 @@ interface AboutModalProps {
 }
 
 export function AboutModal({ isOpen, onClose }: AboutModalProps) {
-    const { t } = useTranslation();
+    const { t, lang } = useTranslation();
     const [version, setVersion] = useState('...');
-    const [installStatus, setInstallStatus] = useState<'idle' | 'installing' | 'success' | 'error'>('idle');
-    const [installError, setInstallError] = useState('');
-    const [extensionPath, setExtensionPath] = useState('');
-    const [browserOpened, setBrowserOpened] = useState(true);
-
     useEffect(() => {
         if (isOpen) {
             window.api.getAppVersion().then(v => setVersion(v));
-            setInstallStatus('idle');
-            setExtensionPath('');
         }
     }, [isOpen]);
-
-    const handleInstallExtension = async () => {
-        setInstallStatus('installing');
-        setInstallError('');
-        try {
-            const res = await window.api.registerExtensionInBrowsers();
-            if (res.success) {
-                setExtensionPath(res.extensionPath || '');
-                setBrowserOpened(res.browserOpened !== false);
-                setInstallStatus('success');
-            } else {
-                setInstallError(res.error || '');
-                setInstallStatus('error');
-            }
-        } catch (e) {
-            console.error('[About] Registration failed:', e);
-            setInstallError(e instanceof Error ? e.message : '');
-            setInstallStatus('error');
-        }
-    };
 
     if (!isOpen) return null;
 
@@ -82,65 +55,17 @@ export function AboutModal({ isOpen, onClose }: AboutModalProps) {
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
-                        {/* Extension Installation Section */}
+                        {/* Navigateur intégré (remplace l'ancienne installation de l'extension Chrome) */}
                         <div className="bg-indigo-600/10 rounded-lg p-6 border border-indigo-500/20">
                             <div className="flex items-center gap-2 mb-4">
-                                <Monitor className="w-5 h-5 text-indigo-400" />
-                                <h3 className="text-xl font-semibold text-white">{t.autoInstall.title}</h3>
+                                <Globe className="w-5 h-5 text-indigo-400" />
+                                <h3 className="text-xl font-semibold text-white">{lang === 'en' ? 'Built-in browser' : 'Navigateur intégré'}</h3>
                             </div>
-                            <p className="text-gray-400 text-sm mb-4 leading-relaxed">
-                                {t.autoInstall.description}
+                            <p className="text-gray-400 text-sm leading-relaxed">
+                                {lang === 'en'
+                                    ? 'No extension to install: open the Explorer tab to browse and download.'
+                                    : 'Aucune extension à installer : ouvrez l’onglet Explorer pour naviguer et télécharger.'}
                             </p>
-                            
-                            {installStatus === 'idle' || installStatus === 'error' ? (
-                                <button
-                                    onClick={handleInstallExtension}
-                                    className="w-full py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-lg transition-all shadow-lg shadow-indigo-900/40 text-sm"
-                                >
-                                    {t.autoInstall.button}
-                                </button>
-                            ) : installStatus === 'installing' ? (
-                                <div className="w-full py-3 bg-white/5 text-indigo-400 font-bold rounded-lg flex items-center justify-center gap-2 text-sm">
-                                    <RefreshCw className="w-4 h-4 animate-spin" />
-                                    {t.autoInstall.installing}
-                                </div>
-                            ) : (
-                                <div className="space-y-3">
-                                    <div className="w-full py-2 bg-green-500/10 text-green-400 font-bold rounded-lg text-center text-sm border border-green-500/20">
-                                        ✅ Extension préparée !
-                                    </div>
-                                    <p className="text-[11px] text-gray-300 font-semibold">Suivez ces étapes dans Chrome :</p>
-                                    <ol className="text-[11px] text-gray-300 space-y-1 list-decimal list-inside">
-                                        <li>{browserOpened
-                                            ? <>Votre navigateur s'est ouvert sur <span className="text-blue-400">chrome://extensions/</span></>
-                                            : <>Ouvrez <span className="text-blue-400">chrome://extensions/</span> dans votre navigateur</>}</li>
-                                        <li>Activez le <strong className="text-white">Mode développeur</strong> (haut à droite)</li>
-                                        <li>Cliquez <strong className="text-white">"Charger l'extension non empaquetée"</strong></li>
-                                        <li>Sélectionnez ce dossier :</li>
-                                    </ol>
-                                    <p className="text-[10px] text-amber-300/90 italic">⟳ Si l'extension est déjà installée, cliquez plutôt sur le bouton Actualiser de la carte DoulGet dans chrome://extensions/.</p>
-                                    {extensionPath && (
-                                        <div className="bg-black/40 rounded p-2 text-[10px] text-blue-300 font-mono break-all border border-blue-500/20 select-all cursor-text">
-                                            {extensionPath}
-                                        </div>
-                                    )}
-                                    <p className="text-[10px] text-gray-500 italic">💡 Un fichier texte avec ce chemin a aussi été créé sur votre Bureau.</p>
-                                </div>
-                            )}
-
-                            {installStatus === 'error' && (
-                                <div className="mt-2 text-center space-y-1">
-                                    <p className="text-red-400 text-[10px]">{t.autoInstall.error}</p>
-                                    {installError && (
-                                        <p className="text-red-300/80 text-[10px] font-mono break-all select-all">
-                                            {installError}
-                                        </p>
-                                    )}
-                                    <p className="text-gray-400 text-[10px] italic">
-                                        Vérifiez que votre antivirus ne bloque pas DoulGet, puis réessayez.
-                                    </p>
-                                </div>
-                            )}
                         </div>
 
                         {/* Developer Info */}

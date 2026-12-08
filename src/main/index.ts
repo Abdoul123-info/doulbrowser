@@ -1,4 +1,4 @@
-import { app, shell, BrowserWindow } from 'electron'
+import { app, shell, BrowserWindow, screen, nativeTheme } from 'electron'
 import { join } from 'path'
 import icon from '../../resources/icon.png?asset'
 
@@ -23,7 +23,9 @@ import { initializeFileLogger } from './logger'
 if (app) {
   try {
     app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
-    app.commandLine.appendSwitch('disable-features', 'OutOfBlinkCors')
+    // [v2.6.0] CalculateNativeWinOcclusion : avec le navigateur intégré (vue web posée dans la fenêtre),
+    // Windows croyait l'interface cachée et Chromium cessait de la redessiner.
+    app.commandLine.appendSwitch('disable-features', 'OutOfBlinkCors,CalculateNativeWinOcclusion')
     app.commandLine.appendSwitch('disable-site-isolation-trials')
 
     // Bypass cache-lock issues in development
@@ -52,9 +54,21 @@ function createWindow(): void {
   }
   console.log('[DEBUG] createWindow() called')
 
+  // [v2.6.0] Taille d'ouverture selon l'écran de l'ordinateur : 90 % de la zone utile (sans la barre
+  // des tâches), au plus 1280×800. Avant : toujours 900×670, trop petit sur un grand écran. Taille
+  // minimale 800×560 : la plus petite mesurée sans bouton coupé (liste, fenêtres, Explorer).
+  const workArea = screen.getPrimaryDisplay().workAreaSize
+  const MIN_W = 800
+  const MIN_H = 560
+  const winW = Math.max(Math.min(1280, Math.round(workArea.width * 0.9)), Math.min(MIN_W, workArea.width))
+  const winH = Math.max(Math.min(800, Math.round(workArea.height * 0.9)), Math.min(MIN_H, workArea.height))
+
   mainWindow = new BrowserWindow({
-    width: 900,
-    height: 670,
+    width: winW,
+    height: winH,
+    minWidth: Math.min(MIN_W, workArea.width),
+    minHeight: Math.min(MIN_H, workArea.height),
+    center: true,
     show: false, // Default to false, show on 'ready-to-show'
     title: 'DoulGet',
     autoHideMenuBar: true,
@@ -250,6 +264,11 @@ function createWindow(): void {
 }
 
 app.whenReady().then(async () => {
+  // [v2.6.0] Thème sombre pour ce que dessine le système : menus « ⋮ » et clic droit du navigateur
+  // intégré, barres de défilement. Sans ça, ils suivaient le thème clair de Windows (menu blanc
+  // au milieu d'une appli sombre). Les sites qui ont un mode sombre l'affichent aussi.
+  nativeTheme.themeSource = 'dark'
+
   initializeFileLogger()
   state.appSettings = loadSettings()
 

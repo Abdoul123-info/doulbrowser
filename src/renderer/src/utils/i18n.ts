@@ -86,6 +86,7 @@ export interface Translations {
     resumeAll: string;
     stopAll: string;
     viewLogs: string;
+    openSourcePage: string;
     restore: string;
     restoreSelected: string;
   };
@@ -131,6 +132,9 @@ export interface Translations {
   };
   // Sidebar extras
   sidebarExtra: {
+    explorer: string;
+    downloads: string;
+    files: string;
     converter: string;
     compressor: string;
     batch: string;
@@ -365,7 +369,7 @@ const translations: Record<Language, Translations> = {
       browse: 'Parcourir',
       maxConcurrentDownloads: 'Téléchargements simultanés',
       maxConcurrentDownloadsLabel: 'Nombre maximum de téléchargements simultanés',
-      maxConcurrentDownloadsDescription: 'Limite le nombre de téléchargements qui peuvent s\'exécuter en même temps (1-10)',
+      maxConcurrentDownloadsDescription: 'Limite le nombre de téléchargements qui peuvent s\'exécuter en même temps (1-3)',
       maxRetries: 'Tentatives de retry',
       maxRetriesLabel: 'Nombre maximum de tentatives en cas d\'échec',
       maxRetriesDescription: 'Nombre de fois que l\'application réessayera un téléchargement en cas d\'échec (0-10)',
@@ -419,6 +423,7 @@ const translations: Record<Language, Translations> = {
       resumeAll: 'Tout Reprendre',
       stopAll: 'Tout Arrêter',
       viewLogs: 'Voir les logs',
+      openSourcePage: "Ouvrir la page d'origine (lien expiré)",
       restore: 'Restaurer',
       restoreSelected: 'Restaurer la sélection',
     },
@@ -459,6 +464,9 @@ const translations: Record<Language, Translations> = {
       unknown: 'Taille inconnue',
     },
     sidebarExtra: {
+      explorer: 'Explorer',
+      downloads: 'Téléchargements',
+      files: 'Fichiers',
       converter: 'Convertisseur MP3',
       compressor: 'Compresseur Vidéo',
       batch: 'Téléchargement Groupé',
@@ -628,10 +636,10 @@ const translations: Record<Language, Translations> = {
       licenseLabel: 'Licence',
       feature1: 'Téléchargements accélérés avec multi-threading',
       feature2: 'Support des plateformes de streaming (YouTube, TikTok, Facebook, Instagram)',
-      feature3: 'Interception automatique des téléchargements (comme IDM)',
+      feature3: 'Interception automatique des téléchargements',
       feature4: 'Gestionnaire de files d\'attente intelligent',
       feature5: 'Reprise des téléchargements interrompus',
-      feature6: 'Extension Chrome intégrée',
+      feature6: 'Navigateur intégré avec détection des vidéos',
       feature7: 'Convertisseur MP3 intégré',
       feature8: 'Compresseur Vidéo intégré',
       feature9: 'Téléchargement groupé / Playlist',
@@ -684,7 +692,7 @@ const translations: Record<Language, Translations> = {
       browse: 'Browse',
       maxConcurrentDownloads: 'Simultaneous Downloads',
       maxConcurrentDownloadsLabel: 'Maximum number of simultaneous downloads',
-      maxConcurrentDownloadsDescription: 'Limits the number of downloads that can run at the same time (1-10)',
+      maxConcurrentDownloadsDescription: 'Limits the number of downloads that can run at the same time (1-3)',
       maxRetries: 'Retry Attempts',
       maxRetriesLabel: 'Maximum number of attempts in case of failure',
       maxRetriesDescription: 'Number of times the application will retry a download in case of failure (0-10)',
@@ -738,6 +746,7 @@ const translations: Record<Language, Translations> = {
       resumeAll: 'Resume All',
       stopAll: 'Stop All',
       viewLogs: 'View Logs',
+      openSourcePage: 'Open the source page (expired link)',
       restore: 'Restore',
       restoreSelected: 'Restore Selected',
     },
@@ -778,6 +787,9 @@ const translations: Record<Language, Translations> = {
       unknown: 'Unknown size',
     },
     sidebarExtra: {
+      explorer: 'Explore',
+      downloads: 'Downloads',
+      files: 'Files',
       converter: 'MP3 Converter',
       compressor: 'Video Compressor',
       batch: 'Batch Download',
@@ -947,10 +959,10 @@ const translations: Record<Language, Translations> = {
       licenseLabel: 'License',
       feature1: 'Accelerated downloads with multi-threading',
       feature2: 'Streaming platform support (YouTube, TikTok, Facebook, Instagram)',
-      feature3: 'Automatic download interception (like IDM)',
+      feature3: 'Automatic download interception',
       feature4: 'Smart download queue manager',
       feature5: 'Resume interrupted downloads',
-      feature6: 'Built-in Chrome Extension',
+      feature6: 'Built-in browser with video detection',
       feature7: 'Built-in MP3 Converter',
       feature8: 'Built-in Video Compressor',
       feature9: 'Batch Download / Playlist',

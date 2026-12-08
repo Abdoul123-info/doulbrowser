@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Sidebar } from './components/Sidebar';
+import { Sidebar, type Section } from './components/Sidebar';
+import { Explorer } from './components/Explorer';
 import { DownloadList } from './components/DownloadList';
 import { SettingsModal } from './components/SettingsModal';
 import { DownloadNotification } from './components/DownloadNotification';
@@ -18,6 +19,9 @@ import { AnnounceBanner } from './components/AnnounceBanner';
 
 export default function App() {
   const [activeFilter, setActiveFilter] = useState('all');
+  // [v2.6.0] Interface unique comme DoulGet mobile : Explorer (navigateur) / Téléchargements / Fichiers
+  const [section, setSection] = useState<Section>('explorer');
+  const [activeCount, setActiveCount] = useState(0);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isAboutOpen, setIsAboutOpen] = useState(false);
   const [isAdminOpen, setIsAdminOpen] = useState(false);
@@ -25,6 +29,7 @@ export default function App() {
   const [isCompressorOpen, setIsCompressorOpen] = useState(false);
   const [isBatchOpen, setIsBatchOpen] = useState(false);
   const [externalBatchData, setExternalBatchData] = useState<any>(null);
+  const [batchUrl, setBatchUrl] = useState<string | null>(null); // [v2.6.0] playlist ouverte depuis l'Explorer
   const [isFeedbackOpen, setIsFeedbackOpen] = useState(false);
 
   // Background Tasks State
@@ -115,6 +120,10 @@ export default function App() {
     [handleTaskStateUpdate]
   );
 
+  // Le moteur du navigateur est dessiné par-dessus l'interface : on le cache quand une fenêtre s'ouvre.
+  const overlayOpen = isSettingsOpen || isAboutOpen || isAdminOpen || isConverterOpen || isCompressorOpen ||
+    isBatchOpen || isFeedbackOpen;
+
   return (
     <>
       {isActivated === false ? (
@@ -125,8 +134,11 @@ export default function App() {
       ) : (
         <div className="flex h-screen bg-background text-foreground font-sans antialiased selection:bg-blue-500/30">
           <Sidebar
+            section={section}
+            onOpenExplorer={() => setSection('explorer')}
+            activeCount={activeCount}
             activeFilter={activeFilter}
-            onFilterChange={setActiveFilter}
+            onFilterChange={(f) => { setActiveFilter(f); setSection('downloads'); }}
             onSettingsClick={() => setIsSettingsOpen(true)}
             onAboutClick={() => setIsAboutOpen(true)}
             onAdminClick={() => setIsAdminOpen(true)}
@@ -135,7 +147,17 @@ export default function App() {
             onBatchClick={() => setIsBatchOpen(true)}
             onFeedbackClick={() => setIsFeedbackOpen(true)}
           />
-          <DownloadList filter={activeFilter} />
+          {/* Les deux vues restent montées (téléchargements suivis, page web gardée) ; seule l'une est visible. */}
+          <div className={section === 'explorer' ? 'flex-1 flex min-w-0' : 'hidden'}>
+            <Explorer
+              active={section === 'explorer' && !overlayOpen}
+              onShowDownloads={() => { setActiveFilter('all'); setSection('downloads'); }}
+              onOpenPlaylist={(url) => { setExternalBatchData(null); setBatchUrl(url); setIsBatchOpen(true); }}
+            />
+          </div>
+          <div className={section === 'downloads' ? 'flex-1 flex min-w-0' : 'hidden'}>
+            <DownloadList filter={activeFilter} onActiveCountChange={setActiveCount} />
+          </div>
           <SettingsModal
             isOpen={isSettingsOpen}
             onClose={() => setIsSettingsOpen(false)}
@@ -172,8 +194,10 @@ export default function App() {
             onClose={() => {
               setIsBatchOpen(false);
               setExternalBatchData(null);
+              setBatchUrl(null);
             }}
             externalData={externalBatchData}
+            initialUrl={batchUrl}
           />
           <FeedbackModal
             isOpen={isFeedbackOpen}

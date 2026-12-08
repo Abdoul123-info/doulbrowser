@@ -181,13 +181,19 @@ export async function autoUpdateYtDlp(): Promise<void> {
         proc.stdout.on('data', (data) => {
           version += data.toString().trim()
         })
-        proc.on('close', () => {
-          resolve(version || 'unknown')
-        })
-        setTimeout(() => {
+        // [v2.5.1] 30 s et non 5 : yt-dlp.exe (PyInstaller) se décompresse avant de
+        // répondre — 3,4 s mesurées PC au repos, plus de 5 s au démarrage de l'app.
+        // Passé le délai, la version lue était « unknown », donc différente de la
+        // dernière → les 23 Mo du moteur re-téléchargés à CHAQUE lancement (journal du
+        // 2026-11-01 : trois fois de suite, jusqu'à 7 min sur une connexion lente).
+        const delai = setTimeout(() => {
           proc.kill()
           resolve('unknown')
-        }, 5000)
+        }, 30000)
+        proc.on('close', () => {
+          clearTimeout(delai)
+          resolve(version || 'unknown')
+        })
       })
     }
 
