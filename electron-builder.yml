@@ -25,6 +25,7 @@ asarUnpack:
   - yt-dlp.exe
   - ffmpeg.exe
   - Extension_DoulGet/**
+  - Extension_DoulGet_Store/**
 win:
   executableName: DoulGet
   icon: build/icon.ico
