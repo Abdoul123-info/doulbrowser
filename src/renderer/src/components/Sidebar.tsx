@@ -1,4 +1,4 @@
-import { Download, Clock, Trash2, LayoutGrid, Settings, Info, Sparkles, Music, Minimize2, ListTodo, Star, Compass, FolderOpen, Loader2 } from 'lucide-react';
+import { Download, Clock, Trash2, LayoutGrid, Settings, Info, Sparkles, Music, Minimize2, ListTodo, Star, Compass, FolderOpen, Loader2, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import clsx from 'clsx';
 import { useTranslation } from '../utils/i18n';
@@ -27,6 +27,21 @@ export function Sidebar({ section, onOpenExplorer, activeCount, activeFilter, on
     const [updateInfo, setUpdateInfo] = useState<{ available: boolean, url?: string, hash?: string, dismissed?: boolean } | null>(null);
     const [updateStatus, setUpdateStatus] = useState<'idle' | 'downloading' | 'ready' | 'error'>('idle');
     const [updateProgress, setUpdateProgress] = useState(0);
+    // [v2.6.0] Barre repliable en colonne d'icones (bouton ou Ctrl+B), choix retenu.
+    const [collapsed, setCollapsed] = useState(() => localStorage.getItem('dg_sidebar_collapsed') === 'true');
+    useEffect(() => {
+        localStorage.setItem('dg_sidebar_collapsed', String(collapsed));
+    }, [collapsed]);
+    useEffect(() => {
+        const onKey = (e: KeyboardEvent) => {
+            if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
+                e.preventDefault();
+                setCollapsed(c => !c);
+            }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, []);
 
     useEffect(() => {
         // Get actual version
@@ -101,14 +116,48 @@ export function Sidebar({ section, onOpenExplorer, activeCount, activeFilter, on
     const inDownloads = section === 'downloads' && activeFilter !== 'finished';
     const inFiles = section === 'downloads' && activeFilter === 'finished';
     const mainBtn = (on: boolean) => clsx(
-        "w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all text-sm font-semibold",
+        "w-full flex items-center gap-3 py-2.5 rounded-xl transition-all text-sm font-semibold relative",
+        collapsed ? "justify-center px-0" : "px-4",
         on ? "bg-blue-600 text-white shadow-lg shadow-blue-900/20" : "text-muted-foreground hover:bg-white/5 hover:text-foreground"
     );
 
+    const toolBtn = clsx(
+        "w-full flex items-center gap-3 py-2.5 rounded-xl transition-all text-sm font-medium text-muted-foreground hover:bg-white/5 hover:text-foreground group",
+        collapsed ? "justify-center px-0" : "px-4"
+    );
+    const footBtn = (extra: string) => clsx(
+        "w-full flex items-center gap-3 py-2 rounded-lg transition-all text-xs font-medium",
+        collapsed ? "justify-center px-0" : "px-3",
+        extra
+    );
+
     return (
-        <div className="w-64 bg-secondary/30 h-screen flex flex-col border-r border-border backdrop-blur-md">
+        <div className={clsx(
+            "bg-secondary/30 h-screen flex flex-col border-r border-border backdrop-blur-md shrink-0 transition-[width] duration-200 overflow-hidden",
+            collapsed ? "w-16" : "w-64"
+        )}>
             {/* Header / Logo */}
-            <div className="p-6 pb-2">
+            {collapsed ? (
+                <div className="pt-5 pb-2 flex justify-center">
+                    <button
+                        onClick={() => setCollapsed(false)}
+                        title={t.sidebarExtra.expandSidebar}
+                        aria-label={t.sidebarExtra.expandSidebar}
+                        className="w-9 h-9 rounded-lg flex items-center justify-center text-muted-foreground hover:bg-white/5 hover:text-foreground transition-colors"
+                    >
+                        <PanelLeftOpen className="w-5 h-5" />
+                    </button>
+                </div>
+            ) : (
+            <div className="p-6 pb-2 relative">
+                <button
+                    onClick={() => setCollapsed(true)}
+                    title={t.sidebarExtra.collapseSidebar}
+                    aria-label={t.sidebarExtra.collapseSidebar}
+                    className="absolute top-6 right-4 w-8 h-8 rounded-lg flex items-center justify-center text-muted-foreground hover:bg-white/5 hover:text-foreground transition-colors"
+                >
+                    <PanelLeftClose className="w-4 h-4" />
+                </button>
                 <h1
                     onClick={handleLogoClick}
                     className="text-2xl font-black bg-gradient-to-br from-blue-400 via-indigo-400 to-purple-500 bg-clip-text text-transparent cursor-default select-none active:scale-95 transition-all tracking-tight"
@@ -117,30 +166,32 @@ export function Sidebar({ section, onOpenExplorer, activeCount, activeFilter, on
                 </h1>
                 <p className="text-[10px] text-muted-foreground font-mono opacity-40 mt-1 uppercase tracking-widest px-0.5">Professional Edition</p>
             </div>
+            )}
 
             {/* Scrollable Navigation */}
-            <nav className="flex-1 px-3 py-4 overflow-y-auto space-y-8 custom-scrollbar">
+            <nav className={clsx("flex-1 py-4 overflow-y-auto overflow-x-hidden space-y-8 custom-scrollbar", collapsed ? "px-2" : "px-3")}>
 
                 {/* Primary Navigation Group */}
                 <div className="space-y-1">
-                    <p className="px-4 text-[10px] font-bold text-muted-foreground/50 uppercase tracking-widest mb-2">{t.sidebarExtra.navGroup}</p>
+                    {collapsed ? <div className="mx-3 mb-2 border-t border-white/5" /> : <p className="px-4 text-[10px] font-bold text-muted-foreground/50 uppercase tracking-widest mb-2">{t.sidebarExtra.navGroup}</p>}
 
-                    <button onClick={onOpenExplorer} className={mainBtn(section === 'explorer')}>
+                    <button onClick={onOpenExplorer} className={mainBtn(section === 'explorer')} title={collapsed ? t.sidebarExtra.explorer : undefined}>
                         <Compass className={clsx("w-4 h-4", section === 'explorer' ? "text-white" : "text-blue-400/70")} />
-                        {t.sidebarExtra.explorer}
+                        {!collapsed && t.sidebarExtra.explorer}
                     </button>
 
-                    <button onClick={() => onFilterChange(inDownloads ? activeFilter : 'all')} className={mainBtn(inDownloads)}>
+                    <button onClick={() => onFilterChange(inDownloads ? activeFilter : 'all')} className={mainBtn(inDownloads)} title={collapsed ? t.sidebarExtra.downloads : undefined}>
                         <Download className={clsx("w-4 h-4", inDownloads ? "text-white" : "text-blue-400/70")} />
-                        <span className="flex-1 text-left">{t.sidebarExtra.downloads}</span>
+                        {!collapsed && <span className="flex-1 text-left">{t.sidebarExtra.downloads}</span>}
                         {activeCount > 0 && (
                             <span className={clsx(
                                 "min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-bold flex items-center justify-center",
+                                collapsed && "absolute -top-1 right-0 min-w-[16px] h-4 px-1 text-[9px]",
                                 inDownloads ? "bg-white text-blue-700" : "bg-blue-600 text-white"
                             )}>{activeCount}</span>
                         )}
                     </button>
-                    {inDownloads && (
+                    {inDownloads && !collapsed && (
                         <div className="ml-6 pl-3 border-l border-white/10 space-y-0.5 py-1">
                             {subItems.map((item) => (
                                 <button
@@ -158,56 +209,68 @@ export function Sidebar({ section, onOpenExplorer, activeCount, activeFilter, on
                         </div>
                     )}
 
-                    <button onClick={() => onFilterChange('finished')} className={mainBtn(inFiles)}>
+                    <button onClick={() => onFilterChange('finished')} className={mainBtn(inFiles)} title={collapsed ? t.sidebarExtra.files : undefined}>
                         <FolderOpen className={clsx("w-4 h-4", inFiles ? "text-white" : "text-blue-400/70")} />
-                        {t.sidebarExtra.files}
+                        {!collapsed && t.sidebarExtra.files}
                     </button>
                 </div>
 
                 {/* Tools Group */}
                 <div className="space-y-1">
-                    <p className="px-4 text-[10px] font-bold text-muted-foreground/50 uppercase tracking-widest mb-2">{t.sidebarExtra.toolsGroup}</p>
+                    {collapsed ? <div className="mx-3 mb-2 border-t border-white/5" /> : <p className="px-4 text-[10px] font-bold text-muted-foreground/50 uppercase tracking-widest mb-2">{t.sidebarExtra.toolsGroup}</p>}
 
                     {/* Batch Downloader */}
                     <button
                         onClick={onBatchClick}
-                        className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all text-sm font-medium text-muted-foreground hover:bg-white/5 hover:text-foreground group"
+                        title={collapsed ? t.sidebarExtra.batch : undefined}
+                        className={toolBtn}
                     >
                         <div className="w-8 h-8 rounded-lg bg-blue-500/10 flex items-center justify-center group-hover:bg-blue-500/20 transition-colors">
                             <ListTodo className="w-4 h-4 text-blue-400" />
                         </div>
-                        {t.sidebarExtra.batch}
+                        {!collapsed && t.sidebarExtra.batch}
                     </button>
 
                     {/* Convertisseur MP3 */}
                     <button
                         onClick={onConverterClick}
-                        className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all text-sm font-medium text-muted-foreground hover:bg-white/5 hover:text-foreground group"
+                        title={collapsed ? t.sidebarExtra.converter : undefined}
+                        className={toolBtn}
                     >
                         <div className="w-8 h-8 rounded-lg bg-indigo-500/10 flex items-center justify-center group-hover:bg-indigo-500/20 transition-colors">
                             <Music className="w-4 h-4 text-indigo-400" />
                         </div>
-                        {t.sidebarExtra.converter}
+                        {!collapsed && t.sidebarExtra.converter}
                     </button>
 
                     {/* Compresseur Vidéo */}
                     <button
                         onClick={onCompressorClick}
-                        className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all text-sm font-medium text-muted-foreground hover:bg-white/5 hover:text-foreground group"
+                        title={collapsed ? t.sidebarExtra.compressor : undefined}
+                        className={toolBtn}
                     >
                         <div className="w-8 h-8 rounded-lg bg-pink-500/10 flex items-center justify-center group-hover:bg-pink-500/20 transition-colors">
                             <Minimize2 className="w-4 h-4 text-pink-400" />
                         </div>
-                        {t.sidebarExtra.compressor}
+                        {!collapsed && t.sidebarExtra.compressor}
                     </button>
                 </div>
             </nav>
 
             {/* Bottom Footer Section */}
-            <div className="p-3 border-t border-white/5 bg-black/10 backdrop-blur-xl">
+            <div className={clsx("border-t border-white/5 bg-black/10 backdrop-blur-xl", collapsed ? "p-2" : "p-3")}>
 
                 {/* Update Available Banner (Floating above footer if needed) */}
-                {updateInfo?.available && !updateInfo?.dismissed && (
+                {updateInfo?.available && !updateInfo?.dismissed && collapsed && (
+                    <button
+                        onClick={() => setCollapsed(false)}
+                        title={t.sidebarExtra.updateAvailable}
+                        className="w-full mb-2 py-2 rounded-lg bg-blue-600/20 text-blue-300 flex items-center justify-center"
+                    >
+                        <Sparkles className="w-4 h-4 animate-pulse" />
+                    </button>
+                )}
+                {updateInfo?.available && !updateInfo?.dismissed && !collapsed && (
                     <div className="mb-3 px-1">
                         {updateStatus === 'idle' && (
                             <div className="relative group/update">
@@ -269,36 +332,39 @@ export function Sidebar({ section, onOpenExplorer, activeCount, activeFilter, on
                     {/* Settings */}
                     <button
                         onClick={onSettingsClick}
-                        className="w-full flex items-center gap-3 px-3 py-2 rounded-lg transition-all text-xs font-medium text-muted-foreground hover:bg-white/5 hover:text-foreground"
+                        title={collapsed ? t.sidebar.settings : undefined}
+                        className={footBtn("text-muted-foreground hover:bg-white/5 hover:text-foreground")}
                     >
                         <Settings className="w-4 h-4 text-muted-foreground/60" />
-                        {t.sidebar.settings}
+                        {!collapsed && t.sidebar.settings}
                     </button>
 
                     {/* About */}
                     <button
                         onClick={onAboutClick}
-                        className="w-full flex items-center gap-3 px-3 py-2 rounded-lg transition-all text-xs font-medium text-muted-foreground hover:bg-white/5 hover:text-foreground"
+                        title={collapsed ? (t.sidebar.about || 'À propos') : undefined}
+                        className={footBtn("text-muted-foreground hover:bg-white/5 hover:text-foreground")}
                     >
                         <Info className="w-4 h-4 text-muted-foreground/60" />
-                        {t.sidebar.about || 'À propos'}
+                        {!collapsed && (t.sidebar.about || 'À propos')}
                     </button>
 
                     {/* Feedback */}
                     <button
                         onClick={onFeedbackClick}
-                        className="w-full flex items-center gap-3 px-3 py-2 rounded-lg transition-all text-xs font-medium text-yellow-500/60 hover:text-yellow-400 hover:bg-yellow-500/5"
+                        title={collapsed ? t.sidebarExtra.feedback : undefined}
+                        className={footBtn("text-yellow-500/60 hover:text-yellow-400 hover:bg-yellow-500/5")}
                     >
                         <Star className="w-4 h-4" />
-                        {t.sidebarExtra.feedback}
+                        {!collapsed && t.sidebarExtra.feedback}
                     </button>
                 </div>
 
                 {/* Version Info */}
-                <div className="mt-2 pt-2 border-t border-white/5 flex items-center justify-between px-3">
+                {!collapsed && <div className="mt-2 pt-2 border-t border-white/5 flex items-center justify-between px-3">
                     <span className="text-[10px] text-muted-foreground/30 font-mono tracking-widest">BUILD 2026</span>
                     <span className="text-[10px] text-muted-foreground/50 font-mono font-bold">v{version}</span>
-                </div>
+                </div>}
             </div>
         </div>
     );

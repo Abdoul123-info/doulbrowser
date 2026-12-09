@@ -139,6 +139,8 @@ export interface Translations {
     compressor: string;
     batch: string;
     feedback: string;
+    collapseSidebar: string;
+    expandSidebar: string;
     updateAvailable: string;
     updateDownloading: string;
     updateReady: string;
@@ -471,6 +473,8 @@ const translations: Record<Language, Translations> = {
       compressor: 'Compresseur Vidéo',
       batch: 'Téléchargement Groupé',
       feedback: 'Donner votre avis',
+      collapseSidebar: 'Masquer la barre (Ctrl+B)',
+      expandSidebar: 'Afficher la barre (Ctrl+B)',
       updateAvailable: 'MAJ DISPONIBLE · Cliquez pour installer',
       updateDownloading: 'Téléchargement de la mise à jour...',
       updateReady: '✅ Prêt ! Installer & Redémarrer',
@@ -794,6 +798,8 @@ const translations: Record<Language, Translations> = {
       compressor: 'Video Compressor',
       batch: 'Batch Download',
       feedback: 'Give Feedback',
+      collapseSidebar: 'Hide sidebar (Ctrl+B)',
+      expandSidebar: 'Show sidebar (Ctrl+B)',
       updateAvailable: 'UPDATE AVAILABLE · Click to install',
       updateDownloading: 'Downloading update...',
       updateReady: '✅ Ready! Install & Restart',
