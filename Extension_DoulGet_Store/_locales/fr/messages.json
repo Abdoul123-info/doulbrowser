@@ -1,0 +1,62 @@
+{
+  "extensionName": {
+    "message": "DoulGet"
+  },
+  "extensionDescription": {
+    "message": "Envoie les vidéos et les fichiers de vos pages vers l'application DoulGet pour Windows. Ne fonctionne pas sur YouTube."
+  },
+  "statusChecking": {
+    "message": "Vérification de la connexion..."
+  },
+  "statusConnected": {
+    "message": "✓ Connecté à DoulGet"
+  },
+  "statusDisconnected": {
+    "message": "✗ DoulGet n'est pas en cours d'exécution"
+  },
+  "openApp": {
+    "message": "Ouvrir DoulGet"
+  },
+  "testDetection": {
+    "message": "Tester la détection"
+  },
+  "detectPage": {
+    "message": "Détecter la page actuelle"
+  },
+  "extensionInfo": {
+    "message": "L'extension repère les vidéos et les fichiers des pages que vous visitez. Cliquez sur un bouton DoulGet pour les envoyer à l'application. Rien n'est envoyé sans votre clic."
+  },
+  "testSuccess": {
+    "message": "✓ Test envoyé avec succès !"
+  },
+  "testError": {
+    "message": "✗ Erreur lors de l'envoi du test"
+  },
+  "videoDetected": {
+    "message": "✓ Vidéo détectée et envoyée !"
+  },
+  "videoBtn": {
+    "message": "🎬 Vidéo"
+  },
+  "audioBtn": {
+    "message": "🎵 Audio"
+  },
+  "error": {
+    "message": "❌ Erreur"
+  },
+  "captureTitle": {
+    "message": "DoulGet Capture"
+  },
+  "downloadBtn": {
+    "message": "⬇️ Télécharger"
+  },
+  "sending": {
+    "message": "Envoi..."
+  },
+  "noVideoOnPage": {
+    "message": "⚠️ Aucune vidéo détectée sur cette page"
+  },
+  "youtubeNotSupported": {
+    "message": "ℹ️ L'extension ne fonctionne pas sur YouTube"
+  }
+}
