@@ -1136,12 +1136,16 @@ export function registerIpcHandlers(win: BrowserWindow) {
   // affichait « Vérifiez votre connexion » alors que la connexion était bonne.)
   ipcMain.handle('submit-feedback', async (_event, rating: number, comment: string) => {
     try {
+      // Note entiere de 1 a 5, commentaire nettoye et limite a 1000 caracteres.
+      const safeRating = Math.round(Number(rating));
+      if (!(safeRating >= 1 && safeRating <= 5)) return { success: false, error: 'Note invalide' };
+      const safeComment = typeof comment === 'string' ? comment.trim().slice(0, 1000) : '';
       const mid = await getMachineId();
       const version = app.getVersion();
       const res = await supabaseRequestRaw('feedback', 'POST', {
         hwid: mid,
-        rating,
-        comment: comment || null,
+        rating: safeRating,
+        comment: safeComment || null,
         app_version: version,
         created_at: new Date().toISOString()
       });

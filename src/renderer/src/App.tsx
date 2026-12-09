@@ -69,24 +69,20 @@ export default function App() {
     window.api.pingLicense();
 
     // [v1.6.1] Auto-trigger feedback after 5th completed download
-    let downloadCount = parseInt(localStorage.getItem('dg_completed_count') || '0', 10);
-    const feedbackAlreadyShown = localStorage.getItem('dg_feedback_shown') === 'true';
-
-    if (!feedbackAlreadyShown) {
-      window.api.onDownloadComplete(() => {
-        downloadCount++;
-        localStorage.setItem('dg_completed_count', String(downloadCount));
-        if (downloadCount >= 5) {
-          // Check if already submitted online
-          window.api.getFeedbackStatus().then(res => {
-            if (!res.submitted) {
-              setIsFeedbackOpen(true);
-              localStorage.setItem('dg_feedback_shown', 'true');
-            }
-          });
-        }
-      });
-    }
+    // [v2.6.0] Une seule fois pour de bon : les marques sont relues a chaque fin de
+    // telechargement (avant, la fenetre revenait a chaque fichier tant que l'appli
+    // restait ouverte). Pas de verification en ligne : la RLS de `feedback` interdit
+    // la lecture, elle repondait toujours « pas encore envoye ».
+    window.api.onDownloadComplete(() => {
+      if (localStorage.getItem('dg_feedback_shown') === 'true' ||
+          localStorage.getItem('dg_feedback_submitted') === 'true') return;
+      const downloadCount = parseInt(localStorage.getItem('dg_completed_count') || '0', 10) + 1;
+      localStorage.setItem('dg_completed_count', String(downloadCount));
+      if (downloadCount >= 5) {
+        localStorage.setItem('dg_feedback_shown', 'true');
+        setIsFeedbackOpen(true);
+      }
+    });
 
     // [v1.5.1] Catch batch downloads from extension
     window.api.onExternalBatch((_event, data) => {

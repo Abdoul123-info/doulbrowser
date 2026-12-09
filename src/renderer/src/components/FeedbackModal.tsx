@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Star, X, Send, MessageSquare } from 'lucide-react'
 import { useTranslation } from '../utils/i18n'
 
@@ -14,6 +14,15 @@ export function FeedbackModal({ isOpen, onClose }: FeedbackModalProps) {
     const [status, setStatus] = useState<'idle' | 'sending' | 'success' | 'already' | 'error'>('idle')
     const [errorMessage, setErrorMessage] = useState<string | null>(null)
     const { t } = useTranslation()
+    const MAX_COMMENT = 1000
+
+    // A l'ouverture : effacer une ancienne erreur, et dire tout de suite si cet
+    // appareil a deja envoye un avis (retenu localement apres l'envoi).
+    useEffect(() => {
+        if (!isOpen) return
+        setErrorMessage(null)
+        setStatus(localStorage.getItem('dg_feedback_submitted') === 'true' ? 'already' : 'idle')
+    }, [isOpen])
 
     if (!isOpen) return null
 
@@ -22,7 +31,10 @@ export function FeedbackModal({ isOpen, onClose }: FeedbackModalProps) {
         setStatus('sending')
         setErrorMessage(null)
         try {
-            const res = await window.api.submitFeedback(rating, comment)
+            const res = await window.api.submitFeedback(rating, comment.trim().slice(0, MAX_COMMENT))
+            if (res.success || res.already) {
+                localStorage.setItem('dg_feedback_submitted', 'true')
+            }
             if (res.success) {
                 setStatus('success')
                 setTimeout(() => {
@@ -128,6 +140,7 @@ export function FeedbackModal({ isOpen, onClose }: FeedbackModalProps) {
                                     onChange={(e) => setComment(e.target.value)}
                                     placeholder={t.feedback.commentPlaceholder}
                                     rows={3}
+                                    maxLength={MAX_COMMENT}
                                     className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white placeholder-white/30 resize-none focus:outline-none focus:border-blue-500/50 focus:ring-1 focus:ring-blue-500/20 transition-all"
                                 />
                             </div>
