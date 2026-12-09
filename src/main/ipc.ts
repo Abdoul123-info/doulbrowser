@@ -42,6 +42,7 @@ import {
   saveActiveDownloads
 } from './downloader'
 import { AppSettings, DownloadTracker } from './types'
+import { getSubFolder, withSubFolder, ALL_SUBFOLDERS } from './folders'
 import { getMainLogFilePath, openMainLogFolder, readRecentMainLogLines } from './logger'
 import { registerBrowserIpc } from './browser'
 
@@ -324,11 +325,7 @@ export function registerIpcHandlers(win: BrowserWindow) {
       console.log(`[Resume] Tracker missing for ${url}, recreating (Strategy: ${strategy})...`)
 
       // [v2.3.7] Resolve the actual subfolder where the file lives (Videos/ or Audios/)
-      const subFolder = audioOnly ? 'Audios' : 'Videos'
-      const sep = require('path').sep
-      const finalSavePath = (savePath.endsWith(subFolder) || savePath.includes(sep + subFolder + sep) || savePath.endsWith(sep + subFolder))
-        ? savePath
-        : join(savePath, subFolder)
+      const finalSavePath = withSubFolder(savePath, getSubFolder(audioOnly, filename, url))
       console.log(`[Resume] Resolved savePath: "${savePath}" → finalSavePath: "${finalSavePath}"`)
 
       // [v1.9.6] DISK CHECK: Try to find existing progress — search in finalSavePath AND root
@@ -381,11 +378,7 @@ export function registerIpcHandlers(win: BrowserWindow) {
 
       // [v2.3.7] DISK CHECK: Search in tracker.savePath AND its Videos/Audios subfolders
       if ((tracker.lastBytes || 0) === 0 && tracker.filename && tracker.savePath) {
-        const subFolder = tracker.audioOnly ? 'Audios' : 'Videos'
-        const sep2 = require('path').sep
-        const altPath = (tracker.savePath.endsWith(subFolder) || tracker.savePath.includes(sep2 + subFolder + sep2) || tracker.savePath.endsWith(sep2 + subFolder))
-          ? tracker.savePath
-          : join(tracker.savePath, subFolder)
+        const altPath = withSubFolder(tracker.savePath, getSubFolder(!!tracker.audioOnly, tracker.filename, tracker.url))
 
         const tempDir1 = join(tracker.savePath, '.doulget_tmp')
         const tempDir2 = join(altPath, '.doulget_tmp')
@@ -647,7 +640,7 @@ export function registerIpcHandlers(win: BrowserWindow) {
       // [v2.3.7] Check 3: Look in auto-organized subfolders (Videos/ and Audios/)
       // Files are placed in subfolders by the automatic organization logic
       if (!targetFileObj && filename) {
-        for (const subFolder of ['Videos', 'Audios']) {
+        for (const subFolder of ALL_SUBFOLDERS) {
           const subPath = join(pathOrFolder, subFolder, filename)
           try {
             const stat3 = await fs.promises.stat(subPath)

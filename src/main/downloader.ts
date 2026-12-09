@@ -1,12 +1,13 @@
 import { app, BrowserWindow } from 'electron'
 import { existsSync, promises as fsPromises } from 'fs'
 import * as fs from 'fs'
-import { join, dirname, basename, sep } from 'path'
+import { join, dirname, basename } from 'path'
 import { spawn, execFileSync } from 'child_process'
 import { URL } from 'url'
 
 import { state, RECENTLY_COMPLETED_TTL } from './globals'
 import { getBaseDownloadDir } from './settings'
+import { getSubFolder, withSubFolder } from './folders'
 import { pluginManager } from './plugins/manager'
 import { 
   safeSend, 
@@ -1782,12 +1783,8 @@ export function addToDownloadQueue(
   // Les audios peuvent avoir leur propre dossier (audioPath) ; sinon on retombe
   // sur downloadPath, comme les vidéos.
   const baseDir = savePath || getBaseDownloadDir(!!audioOnly)
-  const subFolder = audioOnly ? 'Audios' : 'Videos'
-  
-  // Robust check: prevent "Videos/Videos" on Windows and POSIX
-  const finalSavePath = (baseDir.endsWith(subFolder) || baseDir.includes(sep + subFolder + sep) || baseDir.endsWith(sep + subFolder))
-    ? baseDir
-    : join(baseDir, subFolder)
+  // Programmes, Archives, Documents, Audios ou Videos selon le type de fichier
+  const finalSavePath = withSubFolder(baseDir, getSubFolder(!!audioOnly, filename, url))
 
   if (!fs.existsSync(finalSavePath)) {
     try { fs.mkdirSync(finalSavePath, { recursive: true }) } catch (e) { }
