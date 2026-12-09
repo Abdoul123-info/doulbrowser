@@ -2180,10 +2180,6 @@ export async function downloadWithYtDlp(
         '--no-mtime', // Ne pas restaurer la date de modif (perf Windows)
         '--continue', // CRITIQUE: Force la reprise des fichiers partiellement téléchargés
         '--no-playlist', // CRITIQUE: Télécharger UNIQUEMENT la vidéo spécifiée, pas toute la playlist
-        '--http-chunk-size',
-        // [v2.6.0] 10M et non 100M : mesuré le 08/12/2026, YouTube bride les demandes de 100 Mo
-        // à ~42 Ko/s alors que des blocs de 10 Mo passent à plusieurs Mo/s.
-        '10M',
         '--buffer-size',
         '1M', // [v1.7.2] 1MB Buffer for extreme disk throughput
         '--socket-timeout',
@@ -2215,6 +2211,11 @@ export async function downloadWithYtDlp(
       } else if (isYouTubeDownload) {
          // [v2.4.1] Fragments HLS/DASH en parallèle (prudent: 4 pour limiter le risque de 403)
          downloadArgs.push('--concurrent-fragments', '4')
+         // [v2.6.0] 10M et non 100M : mesuré le 08/12/2026, YouTube bride les demandes de 100 Mo
+         // à ~42 Ko/s alors que des blocs de 10 Mo passent à plusieurs Mo/s.
+         // YouTube seulement : sur Pinterest (fragments HLS par plages d'octets), cette option
+         // fait échouer chaque fragment avec « Conflicting range » (mesuré le 09/12/2026).
+         downloadArgs.push('--http-chunk-size', '10M')
          console.log('[yt-dlp] YouTube detected: Using Native Downloader (No aria2c) to avoid rate limits and 403 Forbidden errors.');
       } else {
          // [v2.4.1] FIX: le commentaire ci-dessus promettait --concurrent-fragments mais le
