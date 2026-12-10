@@ -1,0 +1,62 @@
+{
+  "extensionName": {
+    "message": "DoulGet"
+  },
+  "extensionDescription": {
+    "message": "Sends videos and files from your pages to the DoulGet app for Windows. Does not work on YouTube."
+  },
+  "statusChecking": {
+    "message": "Checking connection..."
+  },
+  "statusConnected": {
+    "message": "✓ Connected to DoulGet"
+  },
+  "statusDisconnected": {
+    "message": "✗ DoulGet is not running"
+  },
+  "openApp": {
+    "message": "Open DoulGet"
+  },
+  "testDetection": {
+    "message": "Test Detection"
+  },
+  "detectPage": {
+    "message": "Detect Current Page"
+  },
+  "extensionInfo": {
+    "message": "The extension spots videos and files on the pages you visit. Click a DoulGet button to send them to the app. Nothing is sent without your click."
+  },
+  "testSuccess": {
+    "message": "✓ Test sent successfully!"
+  },
+  "testError": {
+    "message": "✗ Error sending test"
+  },
+  "videoDetected": {
+    "message": "✓ Video detected and sent!"
+  },
+  "videoBtn": {
+    "message": "🎬 Video"
+  },
+  "audioBtn": {
+    "message": "🎵 Audio"
+  },
+  "error": {
+    "message": "❌ Error"
+  },
+  "captureTitle": {
+    "message": "DoulGet Capture"
+  },
+  "downloadBtn": {
+    "message": "⬇️ Download"
+  },
+  "sending": {
+    "message": "Sending..."
+  },
+  "noVideoOnPage": {
+    "message": "⚠️ No video detected on this page"
+  },
+  "youtubeNotSupported": {
+    "message": "ℹ️ The extension does not work on YouTube"
+  }
+}

@@ -1,0 +1,51 @@
+{
+    "manifest_version": 3,
+    "name": "__MSG_extensionName__",
+    "version": "2.0.7",
+    "default_locale": "fr",
+    "description": "__MSG_extensionDescription__",
+    "author": "DoulGet",
+    "icons": {
+        "16": "icons/icon16.png",
+        "48": "icons/icon48.png",
+        "128": "icons/icon128.png"
+    },
+    "action": {
+        "default_popup": "popup.html",
+        "default_icon": {
+            "16": "icons/icon16.png",
+            "48": "icons/icon48.png",
+            "128": "icons/icon128.png"
+        }
+    },
+    "permissions": [
+        "webRequest",
+        "storage",
+        "cookies"
+    ],
+    "host_permissions": [
+        "http://*/*",
+        "https://*/*"
+    ],
+    "background": {
+        "service_worker": "background.js"
+    },
+    "content_scripts": [
+        {
+            "matches": [
+                "<all_urls>"
+            ],
+            "exclude_matches": [
+                "*://*.youtube.com/*",
+                "*://youtube.com/*",
+                "*://youtu.be/*",
+                "*://*.youtube-nocookie.com/*"
+            ],
+            "js": [
+                "content.js"
+            ],
+            "run_at": "document_start",
+            "all_frames": true
+        }
+    ]
+}

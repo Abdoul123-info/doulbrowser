@@ -97,7 +97,8 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
         try {
             setLoading(true);
             const loadedSettings = await window.api.getSettings();
-            setSettings(loadedSettings);
+            // [v2.6.0] Ancien réglage (jusqu'à 10) ramené au plafond de 3.
+            setSettings({ ...loadedSettings, maxConcurrentDownloads: Math.min(Math.max(loadedSettings.maxConcurrentDownloads || 3, 1), 3) });
             setSelectedLang(loadedSettings.language as Language);
         } catch (error) {
             console.error('Error loading settings:', error);
@@ -282,9 +283,9 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                                     id="maxConcurrent"
                                     type="number"
                                     min="1"
-                                    max="10"
+                                    max="3"
                                     value={settings.maxConcurrentDownloads}
-                                    onChange={(e) => setSettings({ ...settings, maxConcurrentDownloads: parseInt(e.target.value) || 1 })}
+                                    onChange={(e) => setSettings({ ...settings, maxConcurrentDownloads: Math.min(Math.max(parseInt(e.target.value) || 1, 1), 3) })}
                                     className="w-full px-3 py-2 bg-secondary/80 text-foreground border border-border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500/50"
                                     style={{ color: 'hsl(var(--foreground))' }}
                                 />

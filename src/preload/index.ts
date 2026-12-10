@@ -8,6 +8,50 @@ const api = {
   resumeDownload: (url: string, savePath?: string, filename?: string, audioOnly: boolean = false) => ipcRenderer.send('download-resume', url, savePath, filename, audioOnly),
   cancelDownload: (url: string, audioOnly: boolean = false) => ipcRenderer.send('download-cancel', url, audioOnly),
   openDownloadFolder: (url: string, savePath?: string, filename?: string, audioOnly: boolean = false) => ipcRenderer.send('download-open-folder', url, savePath, filename, audioOnly),
+  openSourcePage: (pageUrl: string) => ipcRenderer.send('open-source-page', pageUrl),
+  checkOnline: (): Promise<boolean> => ipcRenderer.invoke('check-online'),
+  // [v2.6.0] Navigateur intégré (onglet Explorer) : le moteur est posé sur la zone mesurée par React.
+  nav: {
+    ready: () => ipcRenderer.send('nav:ready'),
+    setBounds: (b: { x: number, y: number, width: number, height: number } | null) => ipcRenderer.send('nav:bounds', b),
+    go: (input: string) => ipcRenderer.send('nav:go', input),
+    back: () => ipcRenderer.send('nav:back'),
+    forward: () => ipcRenderer.send('nav:forward'),
+    home: () => ipcRenderer.send('nav:home'),
+    reload: () => ipcRenderer.send('nav:reload'),
+    stop: () => ipcRenderer.send('nav:stop'),
+    menu: () => ipcRenderer.send('nav:menu'),
+    download: (id: string, audio: boolean, maxHeight?: number) => ipcRenderer.send('nav:download', id, audio, maxHeight),
+    qualities: (id: string) => ipcRenderer.invoke('nav:qualities', id),
+    removeFavorite: (adresse: string) => ipcRenderer.send('nav:fav-remove', adresse),
+    newTab: () => ipcRenderer.send('nav:tab-new'),
+    selectTab: (id: number) => ipcRenderer.send('nav:tab-select', id),
+    closeTab: (id: number) => ipcRenderer.send('nav:tab-close', id),
+    cycleTab: (step: number) => ipcRenderer.send('nav:tab-cycle', step),
+    historyGet: (query: string) => ipcRenderer.invoke('nav:history-get', query),
+    historyRemove: (id: number) => ipcRenderer.send('nav:history-remove', id),
+    historyClear: () => ipcRenderer.send('nav:history-clear'),
+    onShowHistory: (cb: () => void) => {
+      const h = () => cb()
+      ipcRenderer.on('nav:show-history', h)
+      return () => { ipcRenderer.removeListener('nav:show-history', h) }
+    },
+    onState: (cb: (s: any) => void) => {
+      const h = (_e: any, s: any) => cb(s)
+      ipcRenderer.on('nav:state', h)
+      return () => { ipcRenderer.removeListener('nav:state', h) }
+    },
+    onToast: (cb: () => void) => {
+      const h = () => cb()
+      ipcRenderer.on('nav:toast', h)
+      return () => { ipcRenderer.removeListener('nav:toast', h) }
+    },
+    onFocusAddress: (cb: () => void) => {
+      const h = () => cb()
+      ipcRenderer.on('nav:focus-address', h)
+      return () => { ipcRenderer.removeListener('nav:focus-address', h) }
+    }
+  },
   selectDownloadPath: () => ipcRenderer.invoke('download-select-path'),
   onDownloadProgress: (callback: (event: any, data: any) => void) => ipcRenderer.on('download-progress', callback),
   onDownloadStarted: (callback: (event: any, data: any) => void) => ipcRenderer.on('download-started', callback),
@@ -61,7 +105,7 @@ const api = {
   onCompressionProgress: (callback: (event: any, data: any) => void) => ipcRenderer.on('compression-progress', callback),
   // [v1.4.0] Batch Downloader APIs 📋
   getPlaylistInfo: (url: string) => ipcRenderer.invoke('get-playlist-info', url),
-  batchAddToQueue: (data: { items: any[], playlistTitle?: string, audioOnly: boolean }) => ipcRenderer.send('batch-add-to-queue', data),
+  batchAddToQueue: (data: { items: any[], playlistTitle?: string, audioOnly: boolean, headers?: Record<string, string>, maxHeight?: number }) => ipcRenderer.send('batch-add-to-queue', data),
   // [v1.6.1] Feedback APIs ★
   submitFeedback: (rating: number, comment: string) => ipcRenderer.invoke('submit-feedback', rating, comment),
   adminGetFeedback: (password: string) => ipcRenderer.invoke('admin-get-feedback', password),

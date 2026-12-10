@@ -1,12 +1,14 @@
 import { app, BrowserWindow } from 'electron'
 import { existsSync, promises as fsPromises } from 'fs'
 import * as fs from 'fs'
-import { join, dirname, basename, sep } from 'path'
+import { join, dirname, basename } from 'path'
 import { spawn, execFileSync } from 'child_process'
 import { URL } from 'url'
 
 import { state, RECENTLY_COMPLETED_TTL } from './globals'
 import { getBaseDownloadDir } from './settings'
+import { getSubFolder, withSubFolder } from './folders'
+import { classifyError, NO_RETRY_CODES } from './errors'
 import { pluginManager } from './plugins/manager'
 import { 
   safeSend, 
@@ -500,6 +502,21 @@ export function downloadSingleStreamWithRedirects(url: string, filePath: string,
 
 // Fonction de téléchargement multi-thread (Style IDM)
 // pour fichiers directs
+// [v2.6.0] Extensions reconnues comme « vraies » (un titre comme « S01.E02 » ne compte pas).
+const KNOWN_EXT = /\.(mp4|mkv|webm|avi|mov|m4v|flv|ts|3gp|mp3|m4a|aac|wav|ogg|opus|flac|pdf|zip|rar|7z|exe|msi|apk|doc|docx|xls|xlsx|ppt|pptx|txt|jpg|jpeg|png|gif|webp|iso)$/i
+const MIME_EXT: Record<string, string> = {
+  'video/mp4': 'mp4', 'video/webm': 'webm', 'video/x-matroska': 'mkv', 'video/quicktime': 'mov',
+  'video/x-msvideo': 'avi', 'video/x-flv': 'flv', 'video/3gpp': '3gp', 'video/mp2t': 'ts',
+  'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/aac': 'aac', 'audio/wav': 'wav', 'audio/ogg': 'ogg',
+  'audio/flac': 'flac', 'application/pdf': 'pdf', 'application/zip': 'zip'
+}
+function withKnownExtension(name: string, serverName?: string, mimeType?: string): string {
+  if (KNOWN_EXT.test(name)) return name
+  const fromServer = serverName?.match(KNOWN_EXT)?.[1]
+  const fromMime = MIME_EXT[(mimeType || '').split(';')[0].toLowerCase().trim()]
+  return `${name}.${(fromServer || fromMime || 'mp4').toLowerCase()}`
+}
+
 export async function downloadWithMultiThreading(url: string, savePath: string, win: BrowserWindow, audioOnly: boolean = false) {
   let fileInfo: any = null;
   try {
@@ -513,7 +530,7 @@ export async function downloadWithMultiThreading(url: string, savePath: string, 
     
     // [v1.7.3] Dynamic thread count based on URL sensitivity
     // [v2.3.3] Use saved thread count if resuming to keep segments aligned
-    let numThreads = (tracker && tracker.numThreads) ? tracker.numThreads : 32 
+    let numThreads = (tracker && tracker.numThreads) ? tracker.numThreads : 16 
     
     const hasSignature = /[?&](sign|token|expires?|t)=/i.test(url)
     const isSensitiveDomain = url.includes('hakunaymatata.com') || 
@@ -525,6 +542,16 @@ export async function downloadWithMultiThreading(url: string, savePath: string, 
     if (!tracker?.numThreads && (hasSignature || isSensitiveDomain)) {
       numThreads = 8 // Reduce to 8 threads for signed or sensitive URLs to avoid ECONNRESET
       console.log(`[MultiThread] Sensitive URL detected, reducing threads to ${numThreads}`)
+    }
+
+    // [v2.5.2] Plusieurs téléchargements en même temps : on partage les connexions (16 au total environ)
+    // au lieu de 32 par fichier, pour ne pas affamer les autres liens qui démarrent.
+    if (!tracker?.numThreads) {
+      const othersActive = Math.max(0, state.activeDownloads.size - 1)
+      if (othersActive > 0) {
+        numThreads = Math.min(numThreads, Math.max(4, Math.floor(16 / (othersActive + 1))))
+        console.log(`[MultiThread] ${othersActive} autre(s) téléchargement(s) actif(s), connexions limitées à ${numThreads}`)
+      }
     }
 
     // [v1.7.2] PERFORMANCE: Persistent keep-alive agents to avoid TCP+TLS handshake per segment
@@ -597,6 +624,10 @@ export async function downloadWithMultiThreading(url: string, savePath: string, 
     // faisait échouer la création du .part avec ENOENT. fileInfo.filename est déjà
     // nettoyé, mais pas le nom fourni par le tracker.
     baseFilename = sanitizeStringForFilename(baseFilename) || 'download.mp4'
+    // [v2.6.0] Un titre de lot (ex. « archive ») n'a pas d'extension : le fichier final n'avait pas
+    // de .mp4 et Windows ne savait pas l'ouvrir. On reprend l'extension du vrai nom côté serveur,
+    // sinon celle du type renvoyé par le serveur, sinon .mp4.
+    baseFilename = withKnownExtension(baseFilename, fileInfo.filename, fileInfo.mimeType)
 
     const partPath = join(tempDir, baseFilename + '.part')
     // [v2.3.6] Improved Resume Detection: Also check for .ytdl or .mp4.part in tempDir
@@ -900,6 +931,10 @@ export async function downloadWithMultiThreading(url: string, savePath: string, 
         tracker.lastProgress = Math.min(Math.round((existingTempSize / fileInfo.size) * 100), 100)
       }
     }
+    // [v2.6.0] Enregistrer maintenant que le nom, la taille et les segments sont connus : l'état gardé
+    // au lancement disait encore « download » sans taille, et une coupure dans les 30 premières
+    // secondes faisait repartir de 0 sous le nom download.mp4 (fichier partiel laissé orphelin).
+    saveActiveDownloads()
 
     // [v1.9.41] Request Tracking to prevent leaks and unhandled rejections
     let isAborted = false;
@@ -922,7 +957,9 @@ export async function downloadWithMultiThreading(url: string, savePath: string, 
 
     const downloadRange = async (rangeIndex: number, retryIdx: number = 0): Promise<void> => {
       const range = tracker!.ranges![rangeIndex];
-      if (isAborted || range.start + range.downloaded > range.end) return;
+      // [v2.6.0] En pause ou annulé : ne pas relancer de requête (la Pause coupe les requêtes en cours,
+      // leur erreur repasse par ici pour un nouvel essai).
+      if (isAborted || tracker?.paused || tracker?.cancelled || range.start + range.downloaded > range.end) return;
 
       let isSettled = false;
       return new Promise<void>((resolve, reject) => {
@@ -1031,6 +1068,9 @@ export async function downloadWithMultiThreading(url: string, savePath: string, 
         });
 
         activeRequests.add(req);
+        // [v2.6.0] Visible par la Pause (ipc download-pause), qui coupe ces requêtes tout de suite.
+        if (tracker) { if (!tracker.httpRequests) tracker.httpRequests = []; tracker.httpRequests.push(req) }
+        req.on('close', () => { if (tracker?.httpRequests) tracker.httpRequests = tracker.httpRequests.filter((r) => r !== req) });
         req.on('error', (err: any) => {
           activeRequests.delete(req);
           if (isSettled || isAborted) return;
@@ -1141,9 +1181,14 @@ export async function downloadWithMultiThreading(url: string, savePath: string, 
 
     // [v2.3.1] Robust tracker retrieval with composite ID
     const trackerFinal = state.activeDownloads.get(trackerId)
-    if (trackerFinal?.cancelled) {
-      safeSend(win, 'download-cancelled', { url })
-      handleDownloadEnd(url, !!audioOnly) // [v2.4.0] Composite key
+    // [v2.6.0] stopDownload retire le tracker tout de suite : sans tracker (ou tracker annulé),
+    // c'est une annulation, pas une fin. Avant, le fichier incomplet était renommé sous son nom
+    // final, annoncé « Terminé », avec des Mo de zéros dedans (constaté le 08/12/2026).
+    if (!trackerFinal || trackerFinal.cancelled || tracker?.cancelled) {
+      if (trackerFinal) {
+        safeSend(win, 'download-cancelled', { url })
+        handleDownloadEnd(url, !!audioOnly) // [v2.4.0] Composite key
+      }
       return
     }
     if (trackerFinal?.paused) return
@@ -1208,6 +1253,11 @@ export async function downloadWithMultiThreading(url: string, savePath: string, 
       `${fileInfo.filename} a été téléchargé avec succès`,
       true
     )
+    // [v2.6.0] Fichier fini et déplacé : 100 %. La progression n'est envoyée que toutes les 150 ms,
+    // donc le dernier morceau la laissait souvent à 99 % et handleDownloadEnd gardait le tracker
+    // « incomplet » (en pause) dans active-downloads.json après une reprise : au démarrage suivant,
+    // un fichier fini réapparaissait avec le bouton Reprendre.
+    if (trackerFinal) trackerFinal.lastProgress = 100
     handleDownloadEnd(url, !!audioOnly) // [v2.4.0] Composite key
 
     // Optional: Cleanup empty folder
@@ -1325,6 +1375,22 @@ export async function fetchVideoInfo(
   }
 }
 
+// [v2.6.0] Enregistrement automatique de l'état tant qu'un téléchargement tourne.
+const AUTOSAVE_MS = 5_000 // [v2.6.0] 5 s (au lieu de 30) : une coupure dans les premières secondes ne refait plus tout le fichier
+let autosaveTimer: NodeJS.Timeout | null = null
+function ensureAutosave(): void {
+  if (autosaveTimer) return
+  autosaveTimer = setInterval(() => {
+    const running = Array.from(state.activeDownloads.values()).some((t) => !t.paused && !t.cancelled)
+    if (running) {
+      saveActiveDownloads()
+    } else if (autosaveTimer) {
+      clearInterval(autosaveTimer)
+      autosaveTimer = null
+    }
+  }, AUTOSAVE_MS)
+}
+
 export async function startDownloadFromQueue(queuedItem: QueuedDownload) {
   const { url, savePath, mainWindow } = queuedItem
   const downloadPath = savePath || state.appSettings.downloadPath
@@ -1351,10 +1417,15 @@ export async function startDownloadFromQueue(queuedItem: QueuedDownload) {
     maxRetries: queuedItem.maxRetries || 3,
     audioOnly: queuedItem.audioOnly || false,
     filename: queuedItem.filename,
+    maxHeight: queuedItem.maxHeight,
     strategy: 'direct' // Default
   }
 
   state.activeDownloads.set(trackerId, initialTracker)
+  // [v2.6.0] Enregistré dès le départ, puis toutes les 5 s : une coupure brutale (PC éteint,
+  // plantage) ne fait plus disparaître un téléchargement en cours de la liste.
+  saveActiveDownloads()
+  ensureAutosave()
 
   try {
     // USE PLUGIN SYSTEM
@@ -1454,7 +1525,13 @@ export async function startDownloadFromQueue(queuedItem: QueuedDownload) {
         platformName,
         mainWindow,
         undefined,
-        initialTracker.filename,
+        // [v2.5.1] YouTube : jamais le titre envoyé par l'extension, yt-dlp nomme le
+        // fichier d'après la vidéo elle-même. L'extension lit l'adresse et le titre de
+        // l'onglet à deux instants différents : si YouTube enchaîne sur la vidéo
+        // suivante entre les deux (lecture automatique), elle envoie l'adresse de la
+        // nouvelle avec le titre de l'ancienne (constaté le 2026-11-01) → une vidéo
+        // enregistrée sous le nom d'une autre.
+        platformName === 'YouTube' ? undefined : initialTracker.filename,
         false,
         queuedItem.audioOnly,
         queuedItem.headers
@@ -1471,9 +1548,21 @@ export async function startDownloadFromQueue(queuedItem: QueuedDownload) {
     // 100%, et le tracker restait "incomplet" -> bloqué à 100% dans l'UI puis
     // re-persisté et relancé (en échec) au redémarrage.
     const doneTracker = state.activeDownloads.get(getTrackerId(url, !!queuedItem.audioOnly))
+    // [v2.6.0] Le moteur direct rend la main sans erreur quand on le met en pause : ce n'est pas une fin.
+    if (doneTracker && (doneTracker.paused || doneTracker.cancelled)) {
+      console.log(`[Queue] Paused/stopped by user: ${url}`)
+      processDownloadQueue()
+      return
+    }
     if (doneTracker) doneTracker.lastProgress = 100
     handleDownloadEnd(url, !!queuedItem.audioOnly)
   } catch (error: any) {
+    // [v2.6.0] Annulation ou pause voulue par l'utilisateur : ni nouvel essai, ni message d'échec.
+    if (error?.message === 'Cancelled') {
+      console.log(`[Queue] Stopped by user: ${url}`)
+      processDownloadQueue()
+      return
+    }
     console.error('Error starting download from queue:', error)
 
     // [v1.7.3] Special SILENT FALLBACK to yt-dlp if direct engine trips a sensitive domain
@@ -1506,6 +1595,12 @@ export async function startDownloadFromQueue(queuedItem: QueuedDownload) {
     // Skip retry for recognized "Wait Page" errors
     if (error.message.includes("page d'attente") || error.message.includes("Wait Page")) {
        console.log('[Queue] Recognized Wait Page error. Skipping retries.')
+    } else if (NO_RETRY_CODES.includes(classifyError(error.message || '', isSocialMediaURL(url).isSocial).code)) {
+       // [v2.6.0] Vidéo protégée, introuvable, connexion requise, disque plein, lien expiré :
+       // réessayer ne répare rien, on prévient l'utilisateur tout de suite.
+       // [v2.5.2] Un lien signé expiré ne se répare pas en réessayant : inutile de refaire
+       // l'attente (3 essais = plusieurs minutes perdues avant l'échec). Il faut recapturer le lien.
+       console.log('[Queue] Erreur sans nouvel essai possible :', error.message)
     } else {
       // Retry logic
       const trackerId = getTrackerId(url, !!queuedItem.audioOnly)
@@ -1535,7 +1630,8 @@ export async function startDownloadFromQueue(queuedItem: QueuedDownload) {
     }
 
     // Échec définitif
-    const errorMessage = error.message || 'Failed to download file'
+    const classifiedFinal = classifyError(error.message || '', isSocialMediaURL(url).isSocial)
+    const errorMessage = classifiedFinal.message
     
     // [v2.3.6] FAIL-SAFE: Do NOT delete tracker on error. Keep it in list so user can Resume.
     const trackerIdFinalErr = getTrackerId(url, !!queuedItem.audioOnly)
@@ -1549,10 +1645,20 @@ export async function startDownloadFromQueue(queuedItem: QueuedDownload) {
        saveActiveDownloads() // Persist the error state
     }
 
+    // [v2.5.2] Lien expiré : on transmet la page d'origine (Referer de la capture) pour proposer
+    // « Ouvrir la page d'origine » et laisser l'extension recapturer un lien neuf.
+    let sourcePage: string | undefined
+    if (errorMessage.includes('Lien expiré')) {
+      const ref = trackerErr?.headers?.Referer || trackerErr?.headers?.referer
+      if (ref && /^https?:\/\//i.test(ref)) sourcePage = ref
+    }
+
     safeSend(mainWindow, 'download-error', {
       url,
       audioOnly: !!queuedItem.audioOnly,
-      error: errorMessage
+      error: errorMessage,
+      errorCode: classifiedFinal.code,
+      sourcePage
     })
     sendNotification('Erreur de téléchargement', `Échec: ${errorMessage}`, false)
     
@@ -1572,7 +1678,12 @@ export function processDownloadQueue() {
   ).length
 
   // [v1.3.0] Sync limit from settings to ensure user changes are respected
-  const currentMax = state.appSettings.maxConcurrentDownloads || 3
+  // [v2.5.2] Plafond à 4 : au-delà, les téléchargements multi-connexions saturent la ligne et les
+  // nouveaux liens (YouTube...) attendent des minutes, ce qui fait expirer les liens signés.
+  // [v2.6.0] Plafond abaissé à 3 : mesuré le 08/12/2026, au-delà chaque téléchargement tombe en Ko/s
+  // (le débit est partagé) sans aller plus vite au total.
+  const MAX_SIMULTANEOUS_CAP = 3
+  const currentMax = Math.min(state.appSettings.maxConcurrentDownloads || 3, MAX_SIMULTANEOUS_CAP)
 
   console.log(
     `[Queue] Processing. Active: ${currentActive}, Max: ${currentMax}, In Queue: ${state.downloadQueue.length}`
@@ -1622,7 +1733,8 @@ export function addToDownloadQueue(
   mimeType?: string,
   priority: number = 0,
   headers?: Record<string, string>,
-  audioOnly: boolean = false
+  audioOnly: boolean = false,
+  maxHeight?: number
 ) {
   // [v1.6.8] Validate URL Protocol
   if (url.startsWith('blob:') || url.startsWith('data:')) {
@@ -1666,6 +1778,14 @@ export function addToDownloadQueue(
     }
   }
 
+  // [v2.6.0] Un telechargement qui a echoue definitivement ne bloque plus un nouvel envoi
+  // de la meme adresse (avant : « already queued or active » jusqu'au redemarrage).
+  const previous = state.activeDownloads.get(trackerId)
+  if (previous && previous.failedPermanent) {
+    console.log('[Queue] Ancien echec remplace par une nouvelle demande :', trackerId)
+    state.activeDownloads.delete(trackerId)
+  }
+
   // Vérifier si déjà dans la queue ou actif - [v1.7.0] Composite check
   if (state.downloadQueue.some((item) => getTrackerId(item.url, !!item.audioOnly) === trackerId) || state.activeDownloads.has(trackerId)) {
     console.log('Download already queued or active (Composite):', trackerId)
@@ -1676,12 +1796,8 @@ export function addToDownloadQueue(
   // Les audios peuvent avoir leur propre dossier (audioPath) ; sinon on retombe
   // sur downloadPath, comme les vidéos.
   const baseDir = savePath || getBaseDownloadDir(!!audioOnly)
-  const subFolder = audioOnly ? 'Audios' : 'Videos'
-  
-  // Robust check: prevent "Videos/Videos" on Windows and POSIX
-  const finalSavePath = (baseDir.endsWith(subFolder) || baseDir.includes(sep + subFolder + sep) || baseDir.endsWith(sep + subFolder))
-    ? baseDir
-    : join(baseDir, subFolder)
+  // Programmes, Archives, Documents, Audios ou Videos selon le type de fichier
+  const finalSavePath = withSubFolder(baseDir, getSubFolder(!!audioOnly, filename, url))
 
   if (!fs.existsSync(finalSavePath)) {
     try { fs.mkdirSync(finalSavePath, { recursive: true }) } catch (e) { }
@@ -1696,6 +1812,7 @@ export function addToDownloadQueue(
     priority,
     headers, // Store headers
     audioOnly, // Store preference
+    maxHeight: maxHeight && maxHeight > 0 ? Math.round(maxHeight) : undefined,
     retryCount: 0,
     maxRetries: state.appSettings.maxRetries,
     mainWindow
@@ -1762,6 +1879,42 @@ export function handleDownloadEnd(url: string, audioOnly?: boolean) {
 }
 
 // Fonction pour arrêter un téléchargement
+// [v2.6.0] Annulation : supprimer les morceaux partiels de CE téléchargement dans .doulget_tmp
+// (fichier direct « nom.part », morceaux yt-dlp « nom.f137.mp4.part », « .ytdl », « .part-FragN »).
+// Seuls les fichiers dont le nom commence par celui du téléchargement sont touchés. Windows garde le
+// fichier verrouillé le temps que les connexions ou yt-dlp s'arrêtent : on réessaie quelques fois.
+function removeCancelledTempFiles(savePath?: string, filename?: string): void {
+  if (!savePath || !filename) return
+  const dot = filename.lastIndexOf('.')
+  const base = dot > 0 ? filename.slice(0, dot) : filename
+  if (base.length < 3 || base === 'download' || base.startsWith('Fetching')) return
+  const tempDir = join(savePath, '.doulget_tmp')
+  const isOurs = (f: string) =>
+    f === `${filename}.part` ||
+    (f.startsWith(`${base}.`) && /(\.part|\.ytdl|\.temp|\.part-Frag\d+)$/.test(f))
+  let tries = 0
+  const attempt = () => {
+    tries++
+    let left = 0
+    try {
+      for (const f of fs.readdirSync(tempDir)) {
+        if (!isOurs(f)) continue
+        try {
+          fs.unlinkSync(join(tempDir, f))
+          console.log(`[stopDownload] Removed partial file: ${f}`)
+        } catch {
+          left++
+        }
+      }
+      if (fs.readdirSync(tempDir).length === 0) fs.rmdirSync(tempDir)
+    } catch {
+      return // dossier absent : rien à nettoyer
+    }
+    if (left > 0 && tries < 5) setTimeout(attempt, 2000)
+  }
+  setTimeout(attempt, 1500)
+}
+
 export async function stopDownload(url: string, audioOnly: boolean = false, senderWin?: BrowserWindow) {
   const trackerId = getTrackerId(url, audioOnly)
   const tracker = state.activeDownloads.get(trackerId)
@@ -1791,7 +1944,11 @@ export async function stopDownload(url: string, audioOnly: boolean = false, send
     if (tracker.httpRequests) {
       tracker.httpRequests.forEach((req) => req.destroy())
     }
+    removeCancelledTempFiles(tracker.savePath, tracker.filename)
     state.activeDownloads.delete(trackerId)
+    // [v2.5.1] Retirer aussi de active-downloads.json tout de suite : sinon un téléchargement
+    // annulé reste restauré au démarrage suivant si l'app ne se ferme pas proprement.
+    saveActiveDownloads()
 
     // [v2.3.7] Notify frontend — prefer the sender window for accuracy,
     // fallback to any non-destroyed window
@@ -1845,7 +2002,7 @@ export async function downloadWithYtDlp(
     // Initialize segment progress for aesthetic consistency (IDM style)
     if (tracker) {
       tracker.segmentProgress = Array(16).fill(0) // [v1.7.3] Capped at 16 for aria2c stability
-      tracker.statusMessage = 'Searching for formats...'
+      tracker.statusMessage = 'Recherche des formats…'
     }
 
     if (finalYtDlpPath) {
@@ -1902,7 +2059,10 @@ export async function downloadWithYtDlp(
         // If we see "Swift..." or "video", we DO NOT trust yt-dlp metadata either (because it might be the same).
         // We generate a safe, unique timestamp-based name.
         const badTitles = ['Swift', 'Streamlined', 'Safe', 'video', 'Document', 'Untitled', 'm3u8', 'blob', 'index', 'playlist', 'doulget'];
-        if (badTitles.some(bad => finalCustomFilename!.includes(bad))) {
+        // [v2.6.0] Reseaux sociaux : l'extension construit deja un nom propre (auteur + id) ;
+        // « TikTok @x.video 123 » ne doit plus devenir « DoulGet_Video_<date> ».
+        const fromSocial = isSocialMediaURL(cleanUrl).isSocial || isSocialMediaURL(String(headers?.['Referer'] || '')).isSocial
+        if (!fromSocial && badTitles.some(bad => finalCustomFilename!.includes(bad))) {
              const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
              console.log(`[Filename Fix] Detected bad title '${finalCustomFilename}', forcing SAFE filename.`);
              finalCustomFilename = `DoulGet_Video_${timestamp}`;
@@ -2033,8 +2193,6 @@ export async function downloadWithYtDlp(
         '--no-mtime', // Ne pas restaurer la date de modif (perf Windows)
         '--continue', // CRITIQUE: Force la reprise des fichiers partiellement téléchargés
         '--no-playlist', // CRITIQUE: Télécharger UNIQUEMENT la vidéo spécifiée, pas toute la playlist
-        '--http-chunk-size',
-        '100M', // [v1.7.2] Huge chunks for multigigabit connections
         '--buffer-size',
         '1M', // [v1.7.2] 1MB Buffer for extreme disk throughput
         '--socket-timeout',
@@ -2066,6 +2224,11 @@ export async function downloadWithYtDlp(
       } else if (isYouTubeDownload) {
          // [v2.4.1] Fragments HLS/DASH en parallèle (prudent: 4 pour limiter le risque de 403)
          downloadArgs.push('--concurrent-fragments', '4')
+         // [v2.6.0] 10M et non 100M : mesuré le 08/12/2026, YouTube bride les demandes de 100 Mo
+         // à ~42 Ko/s alors que des blocs de 10 Mo passent à plusieurs Mo/s.
+         // YouTube seulement : sur Pinterest (fragments HLS par plages d'octets), cette option
+         // fait échouer chaque fragment avec « Conflicting range » (mesuré le 09/12/2026).
+         downloadArgs.push('--http-chunk-size', '10M')
          console.log('[yt-dlp] YouTube detected: Using Native Downloader (No aria2c) to avoid rate limits and 403 Forbidden errors.');
       } else {
          // [v2.4.1] FIX: le commentaire ci-dessus promettait --concurrent-fragments mais le
@@ -2101,6 +2264,27 @@ export async function downloadWithYtDlp(
         downloadArgs.push('--merge-output-format', 'mp4')
         downloadArgs.push('--postprocessor-args', 'Merger+ffmpeg:-c copy -threads 0') // [v1.5.4]
         console.log(`[yt - dlp] Using custom format: ${formatId} `)
+      }
+      // [v2.6.0] QUALITÉ CHOISIE dans l'Explorer : la meilleure piste dont la hauteur ne dépasse
+      // pas le choix, en préférant H.264 + M4A (fusion instantanée, lisible partout comme pour
+      // YouTube plus bas). Si rien ne correspond, on retombe sur la meilleure disponible.
+      // « 720p » = une image qui tient dans 720 × 1280 (16:9). On borne aussi la largeur : un film
+      // large (2,39:1) en « 480p » ne fait que 358 px de haut et passerait sinon pour du 360p.
+      // Les vidéos verticales (Shorts, TikTok) sont bornées dans l'autre sens.
+      else if (tracker?.maxHeight && hasFfmpeg) {
+        const h = tracker.maxHeight
+        const w = Math.ceil((h * 16) / 9) // 480 → 854, 720 → 1280, 1080 → 1920
+        const land = `[aspect_ratio>=1][height<=${h}][width<=${w}]`
+        const port = `[aspect_ratio<1][width<=${h}][height<=${w}]`
+        downloadArgs.push(
+          '-f',
+          `bestvideo${land}[vcodec^=avc]+bestaudio[ext=m4a]/bestvideo${port}[vcodec^=avc]+bestaudio[ext=m4a]/` +
+            `bestvideo${land}+bestaudio/bestvideo${port}+bestaudio/best${land}[acodec!=none]/best${port}[acodec!=none]/best`,
+          '--merge-output-format',
+          'mp4'
+        )
+        if (ffmpegPath) downloadArgs.push('--ffmpeg-location', ffmpegPath)
+        console.log(`[yt-dlp] Qualité choisie : ${h}p max`)
       }
       // DEFAULT VIDEO LOGIC - v19: Maximum Quality
       else {
@@ -2506,7 +2690,13 @@ export async function downloadWithYtDlp(
           attempts.push({ name: 'Standard Download', setup: () => downloadArgs })
         }
 
+        // [v2.6.0] Référence gardée : stopDownload retire le tracker de la liste, donc on ne peut plus
+        // le relire pour savoir qu'il a été annulé.
+        const ownTracker = state.activeDownloads.get(getTrackerId(url, audioOnly))
+        const isStopped = () => !!(ownTracker && (ownTracker.cancelled || ownTracker.paused))
+
         for (let i = 0; i < attempts.length; i++) {
+          if (isStopped()) throw new Error('Cancelled')
           const strategy = attempts[i]
           console.log(`\n[yt-dlp] --- Attempt ${i + 1}/${attempts.length}: ${strategy.name} ---`)
           const currentArgs = strategy.setup()
@@ -2551,34 +2741,46 @@ export async function downloadWithYtDlp(
                     console.log(`[yt-dlp-debug] ${trimmedLine}`);
                   }
 
+                  // [v2.6.0] Apres le telechargement, yt-dlp assemble ou convertit avec FFmpeg : on
+                  // l'affiche tout de suite (avant, l'etat restait sur le tracker sans etre envoye
+                  // et la ligne semblait bloquee a 100 %).
+                  const sendPostStatus = (message: string) => {
+                    if (!trackerRef) return
+                    trackerRef.statusMessage = message
+                    trackerRef.lastProgress = 99.9
+                    safeSend(win, 'download-progress', {
+                      url,
+                      audioOnly,
+                      progress: 100,
+                      state: 'downloading',
+                      speed: 0,
+                      timeLeft: '00:00',
+                      canResume: true,
+                      filename,
+                      strategy: 'yt-dlp',
+                      savePath: trackerRef.savePath,
+                      statusMessage: message
+                    })
+                  }
+
                   if (trimmedLine.includes('[Merger] Merging formats into') || trimmedLine.includes('[merger] Merging formats into')) {
                     const match = trimmedLine.match(/Merging formats into "(.+)"/)
                     if (match && match[1]) {
                       filename = require('path').basename(match[1])
                       if (trackerRef) {
                         trackerRef.filename = filename
-                        trackerRef.statusMessage = 'Merging video and audio streams...'
                       }
                     }
+                    sendPostStatus('Assemblage de la vidéo et du son…')
                   } else if (trimmedLine.includes('[ffmpeg] Converting') || trimmedLine.includes('[FFmpeg] Converting')) {
-                    if (trackerRef) {
-                      trackerRef.statusMessage = 'Converting to final format...'
-                    }
+                    sendPostStatus('Conversion au format final…')
                   } else if (trimmedLine.includes('[ExtractAudio]')) {
-                    if (trackerRef) {
-                      trackerRef.statusMessage = 'Extracting audio...'
-                    }
+                    sendPostStatus('Extraction de l’audio…')
                   } else if (trimmedLine.includes('[FixupM3u8]') || trimmedLine.includes('[FixupM4a]') || trimmedLine.includes('[hlsnative] Finalizing')) {
-                    if (trackerRef) {
-                      trackerRef.statusMessage = 'Finalisation du fichier (HLS Fixup)...'
-                      trackerRef.lastProgress = 99.9
-                    }
+                    sendPostStatus('Finalisation du fichier…')
                   } else if (trimmedLine.includes('[Merger]') || trimmedLine.includes('[VideoConvertor]') || trimmedLine.includes('[ffmpeg] Converting')) {
                     // [v1.8.4] Merger feedback to avoid "blocked at 100%" feeling
-                    if (trackerRef) {
-                      trackerRef.statusMessage = 'Assemblage final (FFmpeg)...'
-                      trackerRef.lastProgress = 99.9 // Keep it just below 100 until fully closed
-                    }
+                    sendPostStatus('Assemblage final…')
                   } else if (trimmedLine.includes('[download] Destination:')) {
                     const match = trimmedLine.match(/Destination: (.+)/)
                     if (match && match[1]) {
@@ -2839,18 +3041,17 @@ export async function downloadWithYtDlp(
                   resolve(true)
                 } else {
                   const tracker = state.activeDownloads.get(trackerId)
-                  if (tracker && (tracker.paused || tracker.cancelled)) {
+                  if (isStopped() || (tracker && (tracker.paused || tracker.cancelled))) {
                     reject(new Error('Cancelled'))
                   } else {
                     // Check known errors for logging
-                    let errorMessage = `Exit code ${code}`
-                    if (errorOutput.includes('Unsupported URL')) {
-                      errorMessage = 'URL non supportée (Ce n\'est pas une vidéo)'
-                    } else if (errorOutput.includes('Sign in') || errorOutput.includes('403') || errorOutput.includes('Forbidden')) {
-                      errorMessage = 'Lien expiré. Veuillez capturer à nouveau l\'épisode sur le site.'
-                    } else if (errorOutput.includes('Video unavailable')) {
-                      errorMessage = 'Vidéo indisponible (Supprimée ou privée)'
-                    }
+                    // [v2.6.0] Message clair d'apres les lignes ERROR de yt-dlp seulement
+                    // (les lignes de debug contiennent des adresses et des nombres trompeurs).
+                    const errLines = errorOutput.split('\n').filter((l) => /ERROR/i.test(l)).join('\n')
+                    const classified = classifyError(errLines || errorOutput.split('\n').slice(-5).join('\n'), isSocialMediaURL(url).isSocial)
+                    // Inconnu : la ligne ERROR de yt-dlp, sans son prefixe technique, plutot que « Exit code 1 »
+                    const firstErr = (errLines.split('\n')[0] || '').replace(/^.*?ERROR:\s*(\[[^\]]*\]\s*[^:]*:\s*)?/, '').trim().slice(0, 160)
+                    const errorMessage = classified.code === 'UNKNOWN' ? (firstErr || `Exit code ${code}`) : classified.message
 
                     reject(new Error(errorMessage))
                   }
@@ -2863,6 +3064,8 @@ export async function downloadWithYtDlp(
             return // BREAK LOOP
           } catch (err: any) {
             console.error(`Attempt ${i + 1} failed: ${err.message}`)
+            // [v2.6.0] Annulé ou mis en pause : ne pas relancer la stratégie suivante.
+            if (err.message === 'Cancelled' || isStopped()) throw new Error('Cancelled')
             if (i === attempts.length - 1) throw err
           }
         }
@@ -2935,11 +3138,23 @@ export async function downloadWithYtDlp(
 // actually quitting. Historically this cleanup ran on EVERY handleDownloadEnd() call,
 // which killed the yt-dlp processes and HTTP requests of OTHER downloads still running
 // in parallel — making simultaneous downloads fail. The kill loop is now gated.
+// [v2.6.0] Octets vraiment reçus d'après la liste des morceaux. Le moteur multi-connexions réserve
+// toute la taille du fichier d'avance : la taille sur le disque ne dit donc rien de la progression.
+function bytesFromRanges(ranges?: Array<{ start: number; end: number; downloaded: number }>): number | null {
+  if (!Array.isArray(ranges) || ranges.length === 0) return null
+  return ranges.reduce((acc, r) => {
+    const len = Math.max(0, (Number(r?.end) || 0) - (Number(r?.start) || 0) + 1)
+    return acc + Math.min(Math.max(0, Number(r?.downloaded) || 0), len)
+  }, 0)
+}
+
 export function saveActiveDownloads(killProcesses: boolean = false) {
   try {
     const persistencePath = join(app.getPath('userData'), 'active-downloads.json')
 
     const getDiskProgress = (tracker: DownloadTracker): number => {
+      const fromRanges = bytesFromRanges(tracker.ranges)
+      if (fromRanges !== null) return fromRanges
       if (!tracker.savePath || !tracker.filename) return tracker.lastBytes || 0
 
       const tempDir = join(tracker.savePath, '.doulget_tmp')
@@ -2984,6 +3199,7 @@ export function saveActiveDownloads(killProcesses: boolean = false) {
         headers: tracker.headers || {},
         strategy: tracker.strategy || 'direct',
         audioOnly: !!tracker.audioOnly,
+        maxHeight: tracker.maxHeight,
         failedPermanent: !!tracker.failedPermanent, // [v2.4.0] Don't auto-retry on restart
         statusMessage: tracker.statusMessage || '',
         timestamp: tracker.startTime || Date.now(),
@@ -3000,6 +3216,7 @@ export function saveActiveDownloads(killProcesses: boolean = false) {
        headers: item.headers || {},
        strategy: 'direct', // Will be determined on start
        audioOnly: !!item.audioOnly,
+       maxHeight: item.maxHeight,
        timestamp: Date.now(),
        isQueued: true
     }))
@@ -3116,7 +3333,9 @@ export function restoreActiveDownloads(win: BrowserWindow) {
 
             // Find best match: file that contains our fingerprint and isn't already taken
             const candidates = files.filter(f => {
-              const fullPath = join(download.savePath, f);
+              // [v2.6.0] Chemin dans le dossier où le fichier a été trouvé (souvent .doulget_tmp), et non
+              // dans savePath : sinon stat() échouait (ENOENT) et la reprise repartait de 0 octet.
+              const fullPath = join(sDir, f);
               if (recoveredFiles.has(fullPath)) return false;
               
               const normF = normalize(f);
@@ -3129,7 +3348,7 @@ export function restoreActiveDownloads(win: BrowserWindow) {
             if (candidates.length > 0) {
               candidates.sort((a, b) => Math.abs(a.length - download.filename.length) - Math.abs(b.length - download.filename.length));
               const candidate = candidates[0];
-              const fullPath = join(download.savePath, candidate);
+              const fullPath = join(sDir, candidate);
 
               console.log(`[PERSISTENCE] Smart Recovery (Fuzzy): Mismatch found. Saved: "${download.filename}" -> Disk: "${candidate}"`);
               existingFilePath = fullPath;
@@ -3166,7 +3385,8 @@ export function restoreActiveDownloads(win: BrowserWindow) {
              retryCount: 0,
              maxRetries: 3,
              mainWindow: win, // Use global mainWindow
-             audioOnly: !!download.audioOnly
+             audioOnly: !!download.audioOnly,
+             maxHeight: download.maxHeight
            })
            return // Done for this item
         }
@@ -3193,9 +3413,18 @@ export function restoreActiveDownloads(win: BrowserWindow) {
         const savedProgress = download.receivedBytes && totalBytes ? Math.round((download.receivedBytes / totalBytes) * 100) : 0;
 
         // Calculate lastProgress
+        // [v2.6.0] Avec une liste de morceaux, on compte ce qui a été reçu, pas la taille du fichier
+        // (réservée d'avance) : sinon un fichier incomplet passait pour fini à 100 % et disparaissait.
+        // Sans fichier partiel, la liste des morceaux ne vaut plus rien : on repart de zéro.
+        const rangesBytes = existingFilePath ? bytesFromRanges(download.ranges) : null
+        const doneBytes = rangesBytes !== null ? rangesBytes : existingFileSize
+        if (rangesBytes !== null) {
+          console.log(`[PERSISTENCE] Received bytes from ranges: ${rangesBytes}/${totalBytes} (file on disk: ${existingFileSize})`)
+        }
         let lastProgress = 0;
         if (totalBytes > 0) {
-          lastProgress = Math.min(Math.round((existingFileSize / totalBytes) * 100), 100);
+          lastProgress = Math.min(Math.round((doneBytes / totalBytes) * 100), 100);
+          if (rangesBytes !== null && rangesBytes < totalBytes) lastProgress = Math.min(lastProgress, 99);
         } else if (savedProgress > 0) {
           lastProgress = savedProgress; // Fallback to saved % if bytes missing
         }
@@ -3205,17 +3434,18 @@ export function restoreActiveDownloads(win: BrowserWindow) {
           item: null,
           url: download.url,
           startTime: download.timestamp || Date.now(),
-          lastBytes: existingFileSize, // Actual bytes on disk (0 if missing)
+          lastBytes: rangesBytes !== null && existingFilePath ? rangesBytes : existingFileSize, // [v2.6.0] Octets reçus (morceaux) ou taille sur le disque
           lastTime: Date.now(),
           savePath: download.savePath,
           filename: download.filename, // [v1.9.3] DO NOT clean format IDs here, it breaks resume for YouTube
           headers: download.headers,
+          maxHeight: download.maxHeight,
           strategy: isSignedDirectVideo ? 'direct' : (download.strategy || (isYouTube ? 'yt-dlp' : 'direct')), // Fallback for legacy
           isYouTube: isYouTube,       // CRITICAL for resume logic
           totalBytes: totalBytes,
           segmentDownloaded: download.segmentDownloaded || [], // [v2.3.3] Restore progress
           numThreads: download.numThreads || 32,
-          ranges: download.ranges || [], // [v2.3.4] Restore dynamic ranges
+          ranges: existingFilePath ? (download.ranges || []) : [], // [v2.3.4] Restore dynamic ranges ([v2.6.0] sauf si le fichier a disparu)
           paused: false, // [v1.9.3] Start active for auto-resume
           cancelled: false,
           lastProgress: lastProgress, // Use actual calculation
@@ -3261,7 +3491,8 @@ export function restoreActiveDownloads(win: BrowserWindow) {
           retryCount: 0,
           maxRetries: 3,
           mainWindow: win,
-          audioOnly: !!download.audioOnly
+          audioOnly: !!download.audioOnly,
+          maxHeight: download.maxHeight
         })
 
         // Notify frontend (optional, processDownloadQueue will send 'download-progress' soon)

@@ -1,11 +1,76 @@
 import { ElectronAPI } from '@electron-toolkit/preload'
 
+// [v2.6.0] Navigateur intégré (onglet Explorer)
+export interface NavDetection {
+  id: string
+  kind: 'page' | 'mp4' | 'hls' | 'dash' | 'file'
+  url: string
+  title: string
+  audioOk: boolean
+}
+export interface NavState {
+  home: boolean
+  url: string
+  title: string
+  loading: boolean
+  secure: boolean
+  canBack: boolean
+  canForward: boolean
+  detections: NavDetection[]
+  favoris: { nom: string, adresse: string }[]
+  recents: { titre: string, adresse: string }[]
+  playlist: string | null
+  tabs: NavTab[]
+  activeTab: number
+}
+export interface NavVisit {
+  id: number
+  titre: string
+  adresse: string
+  date: number
+}
+export interface NavTab {
+  id: number
+  title: string
+  url: string
+  home: boolean
+  loading: boolean
+}
+export interface NavAPI {
+  ready: () => void
+  setBounds: (b: { x: number, y: number, width: number, height: number } | null) => void
+  go: (input: string) => void
+  back: () => void
+  forward: () => void
+  home: () => void
+  reload: () => void
+  stop: () => void
+  menu: () => void
+  download: (id: string, audio: boolean, maxHeight?: number) => void
+  qualities: (id: string) => Promise<{ ok: boolean, list: { height: number, size: number }[] }>
+  removeFavorite: (adresse: string) => void
+  newTab: () => void
+  selectTab: (id: number) => void
+  closeTab: (id: number) => void
+  cycleTab: (step: number) => void
+  historyGet: (query: string) => Promise<NavVisit[]>
+  historyRemove: (id: number) => void
+  historyClear: () => void
+  onShowHistory: (cb: () => void) => () => void
+  onState: (cb: (s: NavState) => void) => () => void
+  onToast: (cb: () => void) => () => void
+  onFocusAddress: (cb: () => void) => () => void
+}
+
 export interface DownloadAPI {
   startDownload: (url: string, savePath?: string, audioOnly?: boolean) => void
   pauseDownload: (url: string, audioOnly?: boolean) => void
   resumeDownload: (url: string, savePath?: string, filename?: string, audioOnly?: boolean) => void
   cancelDownload: (url: string, audioOnly?: boolean) => void
   openDownloadFolder: (url: string, savePath?: string, filename?: string, audioOnly?: boolean) => void
+  openSourcePage: (pageUrl: string) => void
+  checkOnline: () => Promise<boolean>
+  nav: NavAPI
   selectDownloadPath: () => Promise<string | null>
   onDownloadProgress: (callback: (event: any, data: any) => void) => void
   onDownloadStarted: (callback: (event: any, data: any) => void) => void
@@ -84,7 +149,7 @@ export interface DownloadAPI {
   onCompressionProgress: (callback: (event: any, data: any) => void) => () => void
   // [v1.4.0] Batch Downloader APIs 📋
   getPlaylistInfo: (url: string) => Promise<{ title: string, entries: any[] }>
-  batchAddToQueue: (data: { items: any[], playlistTitle?: string, audioOnly: boolean, headers?: Record<string, string> }) => void
+  batchAddToQueue: (data: { items: any[], playlistTitle?: string, audioOnly: boolean, headers?: Record<string, string>, maxHeight?: number }) => void
   // [v1.6.1] Feedback APIs ★
   submitFeedback: (rating: number, comment: string) => Promise<{ success: boolean, error?: string, already?: boolean }>
   adminGetFeedback: (password: string) => Promise<{ success: boolean, feedback?: any[], error?: string }>

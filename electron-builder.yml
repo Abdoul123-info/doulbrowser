@@ -14,13 +14,18 @@ files:
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
   - 'yt-dlp.exe'
   - 'resources/**/*'
-  - 'Extension_DoulGet/**/*'
+  # [v2.6.0] Extension embarquee : la version Store 2.0.7, copiee a l'emplacement
+  # que l'appli attend (Extension_DoulGet). Le dossier 2.0.6 n'est plus livre.
+  - from: 'Extension_DoulGet_Store'
+    to: 'Extension_DoulGet'
+    filter: ['**/*']
   - 'ffmpeg.exe'
 asarUnpack:
   - resources/**
   - yt-dlp.exe
   - ffmpeg.exe
   - Extension_DoulGet/**
+  - Extension_DoulGet_Store/**
 win:
   executableName: DoulGet
   icon: build/icon.ico

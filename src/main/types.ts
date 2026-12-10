@@ -9,6 +9,7 @@ export interface DownloadRange {
 
 export interface DownloadTracker {
   item: DownloadItem | null
+  maxHeight?: number // [v2.6.0] Qualité choisie (hauteur max) ; absente = meilleure qualité
   url: string
   originalUrl?: string
   startTime: number
@@ -59,6 +60,7 @@ export interface QueuedDownload {
   maxRetries: number
   mainWindow: BrowserWindow
   audioOnly: boolean // Required for composite uniqueness
+  maxHeight?: number // [v2.6.0] Qualité choisie dans l'Explorer (hauteur max, ex. 720)
 }
 
 export interface AppSettings {

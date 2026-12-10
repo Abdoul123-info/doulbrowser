@@ -109,3 +109,8 @@ input:-webkit-autofill:active {
   -webkit-box-shadow: 0 0 0 30px hsl(var(--input) / 0.8) inset !important;
   box-shadow: 0 0 0 30px hsl(var(--input) / 0.8) inset !important;
 }
+/* [v2.6.0] Barre de chargement du navigateur intégré */
+@keyframes navload {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
