@@ -74,7 +74,7 @@ function loadDownloadsFromStorage(): DownloadItem[] {
             const active = filtered.map((item: DownloadItem) => {
                 // Mark active downloads as interrupted/paused on startup until backend resumes them
                 if (['downloading', 'queued'].includes(item.status)) {
-                    return { ...item, status: 'paused', statusMessage: 'Waiting for resume...' };
+                    return { ...item, status: 'paused', statusMessage: 'En attente de reprise…' };
                 }
                 return item;
             });

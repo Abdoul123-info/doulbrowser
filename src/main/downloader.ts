@@ -2002,7 +2002,7 @@ export async function downloadWithYtDlp(
     // Initialize segment progress for aesthetic consistency (IDM style)
     if (tracker) {
       tracker.segmentProgress = Array(16).fill(0) // [v1.7.3] Capped at 16 for aria2c stability
-      tracker.statusMessage = 'Searching for formats...'
+      tracker.statusMessage = 'Recherche des formats…'
     }
 
     if (finalYtDlpPath) {
@@ -2738,34 +2738,46 @@ export async function downloadWithYtDlp(
                     console.log(`[yt-dlp-debug] ${trimmedLine}`);
                   }
 
+                  // [v2.6.0] Apres le telechargement, yt-dlp assemble ou convertit avec FFmpeg : on
+                  // l'affiche tout de suite (avant, l'etat restait sur le tracker sans etre envoye
+                  // et la ligne semblait bloquee a 100 %).
+                  const sendPostStatus = (message: string) => {
+                    if (!trackerRef) return
+                    trackerRef.statusMessage = message
+                    trackerRef.lastProgress = 99.9
+                    safeSend(win, 'download-progress', {
+                      url,
+                      audioOnly,
+                      progress: 100,
+                      state: 'downloading',
+                      speed: 0,
+                      timeLeft: '00:00',
+                      canResume: true,
+                      filename,
+                      strategy: 'yt-dlp',
+                      savePath: trackerRef.savePath,
+                      statusMessage: message
+                    })
+                  }
+
                   if (trimmedLine.includes('[Merger] Merging formats into') || trimmedLine.includes('[merger] Merging formats into')) {
                     const match = trimmedLine.match(/Merging formats into "(.+)"/)
                     if (match && match[1]) {
                       filename = require('path').basename(match[1])
                       if (trackerRef) {
                         trackerRef.filename = filename
-                        trackerRef.statusMessage = 'Merging video and audio streams...'
                       }
                     }
+                    sendPostStatus('Assemblage de la vidéo et du son…')
                   } else if (trimmedLine.includes('[ffmpeg] Converting') || trimmedLine.includes('[FFmpeg] Converting')) {
-                    if (trackerRef) {
-                      trackerRef.statusMessage = 'Converting to final format...'
-                    }
+                    sendPostStatus('Conversion au format final…')
                   } else if (trimmedLine.includes('[ExtractAudio]')) {
-                    if (trackerRef) {
-                      trackerRef.statusMessage = 'Extracting audio...'
-                    }
+                    sendPostStatus('Extraction de l’audio…')
                   } else if (trimmedLine.includes('[FixupM3u8]') || trimmedLine.includes('[FixupM4a]') || trimmedLine.includes('[hlsnative] Finalizing')) {
-                    if (trackerRef) {
-                      trackerRef.statusMessage = 'Finalisation du fichier (HLS Fixup)...'
-                      trackerRef.lastProgress = 99.9
-                    }
+                    sendPostStatus('Finalisation du fichier…')
                   } else if (trimmedLine.includes('[Merger]') || trimmedLine.includes('[VideoConvertor]') || trimmedLine.includes('[ffmpeg] Converting')) {
                     // [v1.8.4] Merger feedback to avoid "blocked at 100%" feeling
-                    if (trackerRef) {
-                      trackerRef.statusMessage = 'Assemblage final (FFmpeg)...'
-                      trackerRef.lastProgress = 99.9 // Keep it just below 100 until fully closed
-                    }
+                    sendPostStatus('Assemblage final…')
                   } else if (trimmedLine.includes('[download] Destination:')) {
                     const match = trimmedLine.match(/Destination: (.+)/)
                     if (match && match[1]) {
