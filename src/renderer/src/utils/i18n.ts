@@ -90,6 +90,7 @@ export interface Translations {
     retry: string;
     copyLink: string;
     linkCopied: string;
+    autoResume: string;
     restore: string;
     restoreSelected: string;
   };
@@ -432,6 +433,7 @@ const translations: Record<Language, Translations> = {
       retry: 'Réessayer',
       copyLink: 'Copier le lien',
       linkCopied: 'Lien copié',
+      autoResume: 'Reprise automatique dès le retour d’Internet.',
       restore: 'Restaurer',
       restoreSelected: 'Restaurer la sélection',
     },
@@ -760,6 +762,7 @@ const translations: Record<Language, Translations> = {
       retry: 'Retry',
       copyLink: 'Copy link',
       linkCopied: 'Link copied',
+      autoResume: 'Will resume automatically when the Internet is back.',
       restore: 'Restore',
       restoreSelected: 'Restore Selected',
     },

@@ -1,4 +1,5 @@
-import { app, ipcMain, dialog, shell, BrowserWindow } from 'electron'
+import { app, ipcMain, dialog, shell, BrowserWindow, net } from 'electron'
+import { promises as dnsPromises } from 'dns'
 import { existsSync } from 'fs'
 import * as fs from 'fs'
 import { join, dirname } from 'path'
@@ -605,6 +606,21 @@ export function registerIpcHandlers(win: BrowserWindow) {
 
     // Aucun chemin exploitable: dossier Téléchargements par défaut
     shell.openPath(app.getPath('downloads'))
+  })
+
+  // [v2.6.0] Internet est-il revenu ? (sert a la reprise automatique apres une coupure)
+  // Electron dit si une carte reseau est active ; une resolution DNS confirme qu'Internet repond.
+  ipcMain.handle('check-online', async () => {
+    if (!net.isOnline()) return false
+    try {
+      await Promise.race([
+        dnsPromises.lookup('www.google.com'),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 4000))
+      ])
+      return true
+    } catch {
+      return false
+    }
   })
 
   ipcMain.handle('download-select-path', async () => {

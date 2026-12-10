@@ -69,6 +69,7 @@ export interface DownloadAPI {
   cancelDownload: (url: string, audioOnly?: boolean) => void
   openDownloadFolder: (url: string, savePath?: string, filename?: string, audioOnly?: boolean) => void
   openSourcePage: (pageUrl: string) => void
+  checkOnline: () => Promise<boolean>
   nav: NavAPI
   selectDownloadPath: () => Promise<string | null>
   onDownloadProgress: (callback: (event: any, data: any) => void) => void

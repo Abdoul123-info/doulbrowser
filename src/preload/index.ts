@@ -9,6 +9,7 @@ const api = {
   cancelDownload: (url: string, audioOnly: boolean = false) => ipcRenderer.send('download-cancel', url, audioOnly),
   openDownloadFolder: (url: string, savePath?: string, filename?: string, audioOnly: boolean = false) => ipcRenderer.send('download-open-folder', url, savePath, filename, audioOnly),
   openSourcePage: (pageUrl: string) => ipcRenderer.send('open-source-page', pageUrl),
+  checkOnline: (): Promise<boolean> => ipcRenderer.invoke('check-online'),
   // [v2.6.0] Navigateur intégré (onglet Explorer) : le moteur est posé sur la zone mesurée par React.
   nav: {
     ready: () => ipcRenderer.send('nav:ready'),

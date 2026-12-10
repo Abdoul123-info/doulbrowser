@@ -1,6 +1,6 @@
 import { Play, Pause, X, File, FolderOpen, Terminal, ChevronDown, ChevronRight, RotateCcw, AlertTriangle, Trash2, ExternalLink, RefreshCw, Copy, Check } from 'lucide-react';
 import clsx from 'clsx';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { AddDownloadModal } from './AddDownloadModal';
 import { LogModal } from './LogModal';
 import { v4 as uuidv4 } from 'uuid';
@@ -26,6 +26,8 @@ export interface DownloadItem {
     sourcePage?: string; // [v2.5.2] Page d'origine, proposée quand le lien a expiré
     error?: string; // [v2.6.0] Message clair, affiché sous le nom (le nom n'est plus modifié)
     errorCode?: string;
+    errorAt?: number; // [v2.6.0] heure de l'echec (reprise auto apres coupure reseau)
+    autoRetries?: number; // nombre de reprises automatiques deja tentees
 }
 
 type DownloadListProps = {
@@ -38,6 +40,7 @@ const STORAGE_KEY = 'download-manager-downloads';
 // toujours relu avec l'état « finished », donc jamais repris ni relancé (voir le correctif v2.3.7).
 const FINISHED_KEY = 'download-manager-finished';
 const MAX_FINISHED = 200;
+const MAX_AUTO_RETRIES = 5; // [v2.6.0] reprises automatiques apres coupure reseau
 
 function formatBytes(bytes: number, decimals = 2): string {
     if (!+bytes) return '0 Bytes';
@@ -304,7 +307,8 @@ export function DownloadList({ filter, onActiveCountChange }: DownloadListProps)
                         status: 'error' as const,
                         sourcePage: data.sourcePage || item.sourcePage,
                         error: data.error || 'Échec du téléchargement.',
-                        errorCode: data.errorCode
+                        errorCode: data.errorCode,
+                        errorAt: Date.now()
                     };
                 }
                 return item;
@@ -428,11 +432,12 @@ export function DownloadList({ filter, onActiveCountChange }: DownloadListProps)
         window.api.pauseDownload(url, audioOnly);
     }, []);
 
-    const handleResume = useCallback(async (url: string, audioOnly: boolean = false) => {
+    const handleResume = useCallback(async (url: string, audioOnly: boolean = false, auto: boolean = false) => {
         const item = downloads.find(d => d.url === url && !!d.audioOnly === !!audioOnly);
         let savePath = item?.savePath;
 
         // [v1.4.7] Fallback: If savePath is missing, ask the user to select the folder
+        if (!savePath && auto) return; // reprise automatique : ne jamais ouvrir de fenetre
         if (!savePath) {
             console.log('[Resume] SavePath missing in localStorage, asking user...');
             savePath = await window.api.selectDownloadPath() || undefined;
@@ -451,10 +456,41 @@ export function DownloadList({ filter, onActiveCountChange }: DownloadListProps)
         // faussait le nom du fichier a la reprise.
         const cleanName = item?.name?.replace(/ \(Error: .*\)$/, '');
         setDownloads(prev => prev.map(d =>
-            (d.url === url && !!d.audioOnly === !!audioOnly) ? { ...d, name: cleanName || d.name, error: undefined, errorCode: undefined } : d
+            (d.url === url && !!d.audioOnly === !!audioOnly)
+                ? { ...d, name: cleanName || d.name, error: undefined, errorCode: undefined, autoRetries: auto ? (d.autoRetries || 0) + 1 : 0 }
+                : d
         ));
         window.api.resumeDownload(url, savePath, cleanName, audioOnly);
     }, [downloads]);
+
+    // [v2.6.0] Reprise automatique apres une coupure d'Internet : toutes les 5 s, si une ligne
+    // a echoue pour cause de reseau et que son delai est passe (10 s, 20 s, 40 s...), on verifie
+    // qu'Internet repond, puis on relance. 5 reprises au plus, ensuite c'est a l'utilisateur.
+    const downloadsRef = useRef(downloads);
+    downloadsRef.current = downloads;
+    const resumeRef = useRef(handleResume);
+    resumeRef.current = handleResume;
+    useEffect(() => {
+        let busy = false;
+        const timer = setInterval(async () => {
+            if (busy) return;
+            const now = Date.now();
+            const due = downloadsRef.current.filter(d =>
+                d.status === 'error' && d.errorCode === 'NETWORK' && d.url &&
+                (d.autoRetries || 0) < MAX_AUTO_RETRIES &&
+                now - (d.errorAt || 0) >= 10000 * Math.pow(2, d.autoRetries || 0)
+            );
+            if (due.length === 0) return;
+            busy = true;
+            try {
+                if (!(await window.api.checkOnline())) return;
+                for (const d of due) resumeRef.current(d.url!, !!d.audioOnly, true);
+            } finally {
+                busy = false;
+            }
+        }, 5000);
+        return () => clearInterval(timer);
+    }, []);
 
     // [v2.6.0] Copier le lien d'un telechargement (confirmation 1,5 s sur le bouton)
     const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -738,6 +774,11 @@ export function DownloadList({ filter, onActiveCountChange }: DownloadListProps)
                                                     <div className="flex items-start gap-1 text-[11px] font-normal text-red-400 whitespace-normal" title={item.error}>
                                                         <AlertTriangle className="w-3 h-3 mt-0.5 shrink-0" />
                                                         <span className="line-clamp-2">{item.error}</span>
+                                                    </div>
+                                                )}
+                                                {item.status === 'error' && item.errorCode === 'NETWORK' && (item.autoRetries || 0) < MAX_AUTO_RETRIES && (
+                                                    <div className="text-[11px] font-normal text-muted-foreground">
+                                                        {t.downloadList.autoResume}
                                                     </div>
                                                 )}
                                                 {/* Écran étroit : taille et état sous le nom */}
