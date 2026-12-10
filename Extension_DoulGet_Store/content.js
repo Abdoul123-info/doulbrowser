@@ -422,6 +422,13 @@
                     if (pinMatch) cleanTitle = `Pinterest ${pinMatch[1]}`;
                     const xm = xStatusUrl && xStatusUrl.match(/\/([^/]+)\/status\/(\d+)/);
                     if (xm) cleanTitle = `X @${xm[1]} ${xm[2]}`;
+                    // Facebook : le titre de page vaut souvent juste « Facebook » -> tous les
+                    // fichiers auraient le même nom. On nomme d'après l'id de la vidéo ou du reel.
+                    if (currentUrl.includes('facebook.com') || currentUrl.includes('fb.watch')) {
+                        const fm = currentUrl.match(/\/(?:reel|videos|watch\/live)\/(?:[^/?#]*\/)?(\d{6,})/) || currentUrl.match(/[?&]v=(\d{6,})/);
+                        if (fm) cleanTitle = `Facebook ${fm[1]}`;
+                        else if (/^facebook$/i.test(cleanTitle) || cleanTitle === 'download') cleanTitle = `Facebook ${Date.now()}`;
+                    }
                     if (currentUrl.includes('instagram.com')) {
                         const im = currentUrl.match(/\/(?:reel|reels|p|tv)\/([A-Za-z0-9_-]+)/);
                         if (im) cleanTitle = `Instagram ${im[1]}`;

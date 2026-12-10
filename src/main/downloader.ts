@@ -2059,7 +2059,10 @@ export async function downloadWithYtDlp(
         // If we see "Swift..." or "video", we DO NOT trust yt-dlp metadata either (because it might be the same).
         // We generate a safe, unique timestamp-based name.
         const badTitles = ['Swift', 'Streamlined', 'Safe', 'video', 'Document', 'Untitled', 'm3u8', 'blob', 'index', 'playlist', 'doulget'];
-        if (badTitles.some(bad => finalCustomFilename!.includes(bad))) {
+        // [v2.6.0] Reseaux sociaux : l'extension construit deja un nom propre (auteur + id) ;
+        // « TikTok @x.video 123 » ne doit plus devenir « DoulGet_Video_<date> ».
+        const fromSocial = isSocialMediaURL(cleanUrl).isSocial || isSocialMediaURL(String(headers?.['Referer'] || '')).isSocial
+        if (!fromSocial && badTitles.some(bad => finalCustomFilename!.includes(bad))) {
              const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
              console.log(`[Filename Fix] Detected bad title '${finalCustomFilename}', forcing SAFE filename.`);
              finalCustomFilename = `DoulGet_Video_${timestamp}`;
