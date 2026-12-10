@@ -1,4 +1,4 @@
-import { Play, Pause, X, File, FolderOpen, Terminal, ChevronDown, ChevronRight, RotateCcw, AlertTriangle, Trash2, ExternalLink } from 'lucide-react';
+import { Play, Pause, X, File, FolderOpen, Terminal, ChevronDown, ChevronRight, RotateCcw, AlertTriangle, Trash2, ExternalLink, RefreshCw, Copy, Check } from 'lucide-react';
 import clsx from 'clsx';
 import { useState, useEffect, useCallback } from 'react';
 import { AddDownloadModal } from './AddDownloadModal';
@@ -24,6 +24,8 @@ export interface DownloadItem {
     isExpanded?: boolean;
     audioOnly?: boolean; // [v1.7.0] Track format for granular IPC calls
     sourcePage?: string; // [v2.5.2] Page d'origine, proposée quand le lien a expiré
+    error?: string; // [v2.6.0] Message clair, affiché sous le nom (le nom n'est plus modifié)
+    errorCode?: string;
 }
 
 type DownloadListProps = {
@@ -274,7 +276,9 @@ export function DownloadList({ filter, onActiveCountChange }: DownloadListProps)
                         ...item,
                         status: 'downloading' as const,
                         // Ne pas réinitialiser le pourcentage, le garder tel quel
-                        progress: item.progress
+                        progress: item.progress,
+                        error: undefined,
+                        errorCode: undefined
                     };
                 }
                 return item;
@@ -299,7 +303,8 @@ export function DownloadList({ filter, onActiveCountChange }: DownloadListProps)
                         ...item,
                         status: 'error' as const,
                         sourcePage: data.sourcePage || item.sourcePage,
-                        name: item.name + ' (Error: ' + (data.error || 'Unknown error') + ')'
+                        error: data.error || 'Échec du téléchargement.',
+                        errorCode: data.errorCode
                     };
                 }
                 return item;
@@ -442,8 +447,24 @@ export function DownloadList({ filter, onActiveCountChange }: DownloadListProps)
             }
         }
 
-        window.api.resumeDownload(url, savePath, item?.name, audioOnly);
+        // Anciennes versions : l'erreur etait collee au nom (« … (Error: …) »), ce qui
+        // faussait le nom du fichier a la reprise.
+        const cleanName = item?.name?.replace(/ \(Error: .*\)$/, '');
+        setDownloads(prev => prev.map(d =>
+            (d.url === url && !!d.audioOnly === !!audioOnly) ? { ...d, name: cleanName || d.name, error: undefined, errorCode: undefined } : d
+        ));
+        window.api.resumeDownload(url, savePath, cleanName, audioOnly);
     }, [downloads]);
+
+    // [v2.6.0] Copier le lien d'un telechargement (confirmation 1,5 s sur le bouton)
+    const [copiedId, setCopiedId] = useState<string | null>(null);
+    const handleCopyLink = useCallback((id: string, url?: string) => {
+        if (!url) return;
+        navigator.clipboard.writeText(url).then(() => {
+            setCopiedId(id);
+            setTimeout(() => setCopiedId(c => (c === id ? null : c)), 1500);
+        }).catch(() => { /* presse-papiers refuse : rien a faire */ });
+    }, []);
 
     const handleCancel = useCallback((url: string, audioOnly: boolean = false) => {
         showConfirm(
@@ -713,6 +734,12 @@ export function DownloadList({ filter, onActiveCountChange }: DownloadListProps)
                                                 <div className="truncate" title={item.name}>
                                                     {item.name}
                                                 </div>
+                                                {item.status === 'error' && item.error && (
+                                                    <div className="flex items-start gap-1 text-[11px] font-normal text-red-400 whitespace-normal" title={item.error}>
+                                                        <AlertTriangle className="w-3 h-3 mt-0.5 shrink-0" />
+                                                        <span className="line-clamp-2">{item.error}</span>
+                                                    </div>
+                                                )}
                                                 {/* Écran étroit : taille et état sous le nom */}
                                                 <div className="lg:hidden text-[11px] font-normal text-muted-foreground truncate tabular-nums">
                                                     {item.size} · {t.status[item.status as keyof typeof t.status] || item.status}
@@ -858,6 +885,24 @@ export function DownloadList({ filter, onActiveCountChange }: DownloadListProps)
                                                     title="Delete"
                                                 >
                                                     <X className="w-4 h-4" />
+                                                </button>
+                                            )}
+                                            {item.status === 'error' && item.url && item.errorCode !== 'PROTECTED' && item.errorCode !== 'UNSUPPORTED' && (
+                                                <button
+                                                    onClick={() => item.url && handleResume(item.url, !!item.audioOnly)}
+                                                    className="p-1.5 hover:bg-green-500/10 rounded-md text-muted-foreground hover:text-green-500 transition-colors"
+                                                    title={t.downloadList.retry}
+                                                >
+                                                    <RefreshCw className="w-4 h-4" />
+                                                </button>
+                                            )}
+                                            {(item.status === 'error' || item.status === 'finished') && item.url && (
+                                                <button
+                                                    onClick={() => handleCopyLink(item.id, item.url)}
+                                                    className="p-1.5 hover:bg-secondary rounded-md text-muted-foreground hover:text-foreground transition-colors"
+                                                    title={copiedId === item.id ? t.downloadList.linkCopied : t.downloadList.copyLink}
+                                                >
+                                                    {copiedId === item.id ? <Check className="w-4 h-4 text-green-500" /> : <Copy className="w-4 h-4" />}
                                                 </button>
                                             )}
                                             {item.status === 'error' && item.sourcePage && (

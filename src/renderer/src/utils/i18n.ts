@@ -87,6 +87,9 @@ export interface Translations {
     stopAll: string;
     viewLogs: string;
     openSourcePage: string;
+    retry: string;
+    copyLink: string;
+    linkCopied: string;
     restore: string;
     restoreSelected: string;
   };
@@ -426,6 +429,9 @@ const translations: Record<Language, Translations> = {
       stopAll: 'Tout Arrêter',
       viewLogs: 'Voir les logs',
       openSourcePage: "Ouvrir la page d'origine (lien expiré)",
+      retry: 'Réessayer',
+      copyLink: 'Copier le lien',
+      linkCopied: 'Lien copié',
       restore: 'Restaurer',
       restoreSelected: 'Restaurer la sélection',
     },
@@ -751,6 +757,9 @@ const translations: Record<Language, Translations> = {
       stopAll: 'Stop All',
       viewLogs: 'View Logs',
       openSourcePage: 'Open the source page (expired link)',
+      retry: 'Retry',
+      copyLink: 'Copy link',
+      linkCopied: 'Link copied',
       restore: 'Restore',
       restoreSelected: 'Restore Selected',
     },

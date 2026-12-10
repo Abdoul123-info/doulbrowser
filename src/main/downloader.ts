@@ -8,6 +8,7 @@ import { URL } from 'url'
 import { state, RECENTLY_COMPLETED_TTL } from './globals'
 import { getBaseDownloadDir } from './settings'
 import { getSubFolder, withSubFolder } from './folders'
+import { classifyError, NO_RETRY_CODES } from './errors'
 import { pluginManager } from './plugins/manager'
 import { 
   safeSend, 
@@ -1594,10 +1595,12 @@ export async function startDownloadFromQueue(queuedItem: QueuedDownload) {
     // Skip retry for recognized "Wait Page" errors
     if (error.message.includes("page d'attente") || error.message.includes("Wait Page")) {
        console.log('[Queue] Recognized Wait Page error. Skipping retries.')
-    } else if (error.message.includes('Lien expiré')) {
+    } else if (NO_RETRY_CODES.includes(classifyError(error.message || '', isSocialMediaURL(url).isSocial).code)) {
+       // [v2.6.0] Vidéo protégée, introuvable, connexion requise, disque plein, lien expiré :
+       // réessayer ne répare rien, on prévient l'utilisateur tout de suite.
        // [v2.5.2] Un lien signé expiré ne se répare pas en réessayant : inutile de refaire
        // l'attente (3 essais = plusieurs minutes perdues avant l'échec). Il faut recapturer le lien.
-       console.log('[Queue] Expired link. Skipping retries.')
+       console.log('[Queue] Erreur sans nouvel essai possible :', error.message)
     } else {
       // Retry logic
       const trackerId = getTrackerId(url, !!queuedItem.audioOnly)
@@ -1627,7 +1630,8 @@ export async function startDownloadFromQueue(queuedItem: QueuedDownload) {
     }
 
     // Échec définitif
-    const errorMessage = error.message || 'Failed to download file'
+    const classifiedFinal = classifyError(error.message || '', isSocialMediaURL(url).isSocial)
+    const errorMessage = classifiedFinal.message
     
     // [v2.3.6] FAIL-SAFE: Do NOT delete tracker on error. Keep it in list so user can Resume.
     const trackerIdFinalErr = getTrackerId(url, !!queuedItem.audioOnly)
@@ -1653,6 +1657,7 @@ export async function startDownloadFromQueue(queuedItem: QueuedDownload) {
       url,
       audioOnly: !!queuedItem.audioOnly,
       error: errorMessage,
+      errorCode: classifiedFinal.code,
       sourcePage
     })
     sendNotification('Erreur de téléchargement', `Échec: ${errorMessage}`, false)
@@ -1771,6 +1776,14 @@ export function addToDownloadQueue(
         }
       }
     }
+  }
+
+  // [v2.6.0] Un telechargement qui a echoue definitivement ne bloque plus un nouvel envoi
+  // de la meme adresse (avant : « already queued or active » jusqu'au redemarrage).
+  const previous = state.activeDownloads.get(trackerId)
+  if (previous && previous.failedPermanent) {
+    console.log('[Queue] Ancien echec remplace par une nouvelle demande :', trackerId)
+    state.activeDownloads.delete(trackerId)
   }
 
   // Vérifier si déjà dans la queue ou actif - [v1.7.0] Composite check
@@ -3017,14 +3030,13 @@ export async function downloadWithYtDlp(
                     reject(new Error('Cancelled'))
                   } else {
                     // Check known errors for logging
-                    let errorMessage = `Exit code ${code}`
-                    if (errorOutput.includes('Unsupported URL')) {
-                      errorMessage = 'URL non supportée (Ce n\'est pas une vidéo)'
-                    } else if (errorOutput.includes('Sign in') || errorOutput.includes('403') || errorOutput.includes('Forbidden')) {
-                      errorMessage = 'Lien expiré. Veuillez capturer à nouveau l\'épisode sur le site.'
-                    } else if (errorOutput.includes('Video unavailable')) {
-                      errorMessage = 'Vidéo indisponible (Supprimée ou privée)'
-                    }
+                    // [v2.6.0] Message clair d'apres les lignes ERROR de yt-dlp seulement
+                    // (les lignes de debug contiennent des adresses et des nombres trompeurs).
+                    const errLines = errorOutput.split('\n').filter((l) => /ERROR/i.test(l)).join('\n')
+                    const classified = classifyError(errLines || errorOutput.split('\n').slice(-5).join('\n'), isSocialMediaURL(url).isSocial)
+                    // Inconnu : la ligne ERROR de yt-dlp, sans son prefixe technique, plutot que « Exit code 1 »
+                    const firstErr = (errLines.split('\n')[0] || '').replace(/^.*?ERROR:\s*(\[[^\]]*\]\s*[^:]*:\s*)?/, '').trim().slice(0, 160)
+                    const errorMessage = classified.code === 'UNKNOWN' ? (firstErr || `Exit code ${code}`) : classified.message
 
                     reject(new Error(errorMessage))
                   }

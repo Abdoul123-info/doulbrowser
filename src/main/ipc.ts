@@ -43,6 +43,7 @@ import {
 } from './downloader'
 import { AppSettings, DownloadTracker } from './types'
 import { getSubFolder, withSubFolder, ALL_SUBFOLDERS } from './folders'
+import { classifyError } from './errors'
 import { getMainLogFilePath, openMainLogFolder, readRecentMainLogLines } from './logger'
 import { registerBrowserIpc } from './browser'
 
@@ -414,6 +415,12 @@ export function registerIpcHandlers(win: BrowserWindow) {
     // [v2.4.0] Manual retry clears the permanent-failure flag so the download
     // can run again and (if it succeeds) be treated normally.
     if (tracker) tracker.failedPermanent = false
+    // [v2.6.0] Apres un echec, le tracker gardait la reference du yt-dlp deja termine :
+    // la reprise croyait qu'il tournait encore et ne faisait rien. On l'oublie.
+    const proc: any = tracker?.process
+    if (tracker && proc && (proc.exitCode !== null || proc.signalCode !== null || proc.killed)) {
+      tracker.process = undefined
+    }
 
     // Cas 1 : téléchargement "classique" géré par Electron
     if (tracker && tracker.item) {
@@ -476,10 +483,12 @@ export function registerIpcHandlers(win: BrowserWindow) {
             // téléchargement et reste dans la liste de reprise).
             markFinishedAndEnd(url, audioOnly)
           } catch (error: any) {
+            const c = classifyError(error.message || '', isSocialMediaURL(url).isSocial)
             safeSend(win, 'download-error', {
               url,
               audioOnly,
-              error: error.message || 'Failed to resume download'
+              error: c.message,
+              errorCode: c.code
             })
           }
         })()
@@ -518,10 +527,12 @@ export function registerIpcHandlers(win: BrowserWindow) {
               await downloadWithMultiThreading(url, tracker.savePath!, win, audioOnly)
             }
           } catch (error: any) {
+            const c = classifyError(error.message || '', isSocialMediaURL(url).isSocial)
             safeSend(win, 'download-error', {
               url,
               audioOnly,
-              error: error.message || 'Failed to resume download'
+              error: c.message,
+              errorCode: c.code
             })
           }
         })()
